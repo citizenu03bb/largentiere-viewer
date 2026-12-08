@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .favourability import Cell, Favourability
 from .llm import LLM
 from .mapdata import DISTRICT, MapData
 
@@ -34,7 +35,19 @@ CACHE_DIR = Path(__file__).resolve().parents[2] / ".cache"
 _NUM = r"(\d[\d\s.,]*)\s*(?:m\b|mètres?|meters?|metres?)"
 MIN_DEPTH = re.compile(r"(?:deeper than|more than|over|above|beyond|at least|plus de|au-delà de|au moins|>=?)\s*" + _NUM, re.I)
 MAX_DEPTH = re.compile(r"(?:shallower than|less than|under|below|at most|moins de|au plus|<=?)\s*" + _NUM, re.I)
-CITATION = re.compile(r"\[(F|B|S)-([A-Za-z0-9_/]+)\]")
+CITATION = re.compile(r"\[(F|B|S|M|C)-([A-Za-z0-9_/]+)\]")
+# The model sometimes groups tags, as in [F-1, F-2]: split them before checking.
+GROUPED = re.compile(r"\[((?:[FBSMC]-[A-Za-z0-9_/]+)(?:\s*[,;]\s*[FBSMC]-[A-Za-z0-9_/]+)+)\]")
+# Shown by the app under every answer that used the favourability layer, whatever the model wrote.
+FAVOURABILITY_NOTES = [
+    "Favourability is a ranking from three map layers weighted by hand, not a probability of finding ore.",
+    "Its fault layer mostly measures large NE-SW faults younger than the ore; BRGM (1977) puts the ore control on NW-SE faults, barely shown on this map.",
+]
+RANKED_FORMATIONS = 4
+# Questions about the favourability ranking are recognised in code too: the plan step may miss them.
+FAVOURABILITY_WORDS = re.compile(
+    r"favou?rab|favorab|prospectiv|\brank|\bclass[ée]|\bscore|this (cell|area|zone|spot)|cette (maille|zone)", re.I
+)
 
 _list = lambda values: {"type": "array", "items": {"type": "string", "enum": values}}  # noqa: E731
 _depth = {"type": ["number", "null"]}
@@ -60,8 +73,9 @@ PLAN_SCHEMA = {
             "properties": {"include": {"type": "boolean"}, "kinds": _list(SITE_KINDS), "substances": _list(SUBSTANCES)},
             "required": ["include", "kinds", "substances"],
         },
+        "favourability": {"type": "boolean"},
     },
-    "required": ["about_map", "area", "legend_query", "boreholes", "sites"],
+    "required": ["about_map", "area", "legend_query", "boreholes", "sites", "favourability"],
 }
 
 PLAN_SYSTEM = f"""You turn questions about a geological map of the Largentière district
@@ -70,7 +84,8 @@ PLAN_SYSTEM = f"""You turn questions about a geological map of the Largentière 
 - boreholes with a purpose ({", ".join(PURPOSES)}), substances searched
   ({", ".join(SUBSTANCES)}) and a depth in metres;
 - mineral sites with a kind ({", ".join(SITE_KINDS)}) and substances
-  (Pb lead, Zn zinc, Ag silver, Ba barite, F fluorite, Au gold, Q quartz, ...).
+  (Pb lead, Zn zinc, Ag silver, Ba barite, F fluorite, Au gold, Q quartz, ...);
+- an experimental favourability layer ranking map cells for Largentière-type lead-zinc.
 
 Fill the schema:
 - about_map: false if the question is not about this map's geology, boreholes or mineral sites.
@@ -81,13 +96,16 @@ Fill the schema:
 - boreholes.include / sites.include: true only if the question needs them.
 - For questions about ore, mineralisation or a metal, include both the mineral sites with
   those substances and the boreholes drilled for metals.
+- favourability: true if the question asks where lead-zinc is most favourable, why an area,
+  a cell or a formation ranks high or low, or about the favourability or prospectivity map.
 - Leave a list empty to mean "any". Use depths only if the question gives one."""
 
 ANSWER_SYSTEM = """You answer questions about a geological map of the Largentière district
 (Ardèche, France) using only the evidence provided.
 Rules:
 - Use only facts stated in the evidence. Cite each fact with its tag, written exactly
-  as given: [F-123] for a formation, [B-...] for a borehole, [S-12] for a mineral site.
+  as given: [F-123] for a formation, [B-...] for a borehole, [S-12] for a mineral site,
+  [M-model] for the favourability model, [C-cell] for the cell selected on the map.
 - Counts in the evidence are computed from the map: you may use them.
 - A mineral site lies on its formation at the surface. A borehole's formation is only the
   rock at its collar, where drilling started: never say it hosts the mineralisation the
@@ -97,6 +115,9 @@ Rules:
   tag, so do not write it. Do not translate legend terms.
 - If the evidence does not answer the question, say so plainly.
 - Never estimate resources, grades or the chance of finding ore.
+- Favourability is a ranking from three map layers with fixed weights, not a probability.
+  Explain a rank through those layers and their numbers. If faults add to it, say that the
+  fault layer mostly reflects large NE-SW faults younger than the ore [M-model].
 - Answer in the language of the question, in at most 120 words, plain text without markdown."""
 
 
@@ -107,6 +128,7 @@ class Plan:
     legend_query: str | None = None
     boreholes: dict = field(default_factory=lambda: {"include": False})
     sites: dict = field(default_factory=lambda: {"include": False})
+    favourability: bool = False
 
     @classmethod
     def parse(cls, raw: str, question: str) -> Plan:
@@ -119,6 +141,7 @@ class Plan:
                 legend_query=(d.get("legend_query") or None),
                 boreholes=_clean_filter(d.get("boreholes") or {}, {"purposes": PURPOSES, "substances": SUBSTANCES}),
                 sites=_clean_filter(d.get("sites") or {}, {"kinds": SITE_KINDS, "substances": SUBSTANCES}),
+                favourability=bool(d.get("favourability")),
             )
         except (ValueError, TypeError, AttributeError):
             plan = cls(legend_query=question)
@@ -193,27 +216,84 @@ class LegendIndex:
 
 
 class AskEngine:
-    def __init__(self, data: MapData, llm: LLM, index: LegendIndex | None = None):
+    def __init__(self, data: MapData, llm: LLM, index: LegendIndex | None = None, fav: Favourability | None = None):
         self.data = data
         self.llm = llm
         self.index = index or LegendIndex(llm, data.legend)
+        self.fav = fav
         self.holes_by_id = {h["id"]: h for h in data.boreholes}
 
-    def ask(self, question: str) -> dict:
+    def ask(self, question: str, cell: tuple[float, float] | None = None) -> dict:
+        """Answer `question`; `cell` is the (lon, lat) of the cell selected on the favourability layer, if any."""
         t0 = time.monotonic()
         plan = apply_depth_phrases(Plan.parse(self.llm.chat(PLAN_SYSTEM, f"Question: {question}", PLAN_SCHEMA), question), question)
+        if FAVOURABILITY_WORDS.search(question):
+            plan.favourability = plan.about_map = True
         t_plan = time.monotonic() - t0
         if not plan.about_map:
             return self._result(question, plan, "This question is not about the map, so I can't answer it from the map data.", {}, [], [], {"plan_s": t_plan})
 
-        evidence, formations, holes, sites = self.gather(question, plan)
+        picked = self.fav.cell_at(*cell) if (self.fav and cell and plan.favourability) else None
+        evidence, formations, holes, sites = self.gather(question, plan, picked)
         t1 = time.monotonic()
         raw = self.llm.chat(ANSWER_SYSTEM, f"Question: {question}\n\nEvidence:\n{evidence}")
         timings = {"plan_s": t_plan, "answer_s": time.monotonic() - t1}
-        answer, cited = validate_citations(raw, set(formations), {h["id"] for h in holes}, {s["index"] for s in sites})
-        return self._result(question, plan, answer, cited, holes, sites, timings)
+        extra = set()
+        if self.fav and plan.favourability:
+            extra.add("M-model")
+        if picked:
+            extra.add("C-cell")
+        answer, cited = validate_citations(raw, set(formations), {h["id"] for h in holes}, {s["index"] for s in sites}, extra)
+        return self._result(question, plan, answer, cited, holes, sites, timings, picked)
 
-    def gather(self, question: str, plan: Plan) -> tuple[str, list[int], list[dict], list[dict]]:
+    def favourability_lines(self, plan: Plan, cell: Cell | None) -> tuple[list[str], list[int]]:
+        """Evidence about the favourability model, the best-ranked formations and the selected cell."""
+        fav = self.fav
+        assert fav is not None
+        m = fav.meta
+        w, test = m["weights"], m["test"]
+        lines = [
+            "Favourability model (cite as [M-model]):",
+            f"[M-model] An expert-weighted ranking of 100 m map cells for Largentière-type lead-zinc: "
+            f"{w['host']} x on a Triassic formation + {w['contact']} x nearness to the basement-cover contact "
+            f"(zero beyond {m['contact_reach_m'] / 1000:g} km) + {w['faults']} x nearness to a mapped fault (zero beyond "
+            f"{m['fault_reach_m'] / 1000:g} km), so scores run from 0 to 1. The weights were set by hand before testing. "
+            f"Test: among Triassic cells, the {test['sites_on_trias']} known deposits rank above a random cell "
+            f"(AUC {test['within_trias_auc']}, 90% interval {test['within_trias_auc_ci90'][0]}-{test['within_trias_auc_ci90'][1]}); "
+            "being on the Trias does most of the work. Caveat: BRGM (1977) puts the ore control on NW-SE faults, "
+            "barely shown on the 1:50 000 map, so the fault layer mostly measures large NE-SW faults younger than the ore. "
+            "BRGM also places the Largentière ore in the Middle-Upper Muschelkalk. It is a ranking, not a probability of ore.",
+        ]
+        codes: list[int] = []
+        ranked = [r for r in fav.formations(plan.area) if r["legend_code"] in self.data.legend][:RANKED_FORMATIONS]
+        if ranked:
+            where = "the district" if plan.area == "district" else "Ardèche"
+            lines.append(f"Formations ranking highest in {where} (share of their area in the top 3% of the map; cite as [F-code]):")
+            for r in ranked:
+                e = self.data.legend[r["legend_code"]]
+                codes.append(r["legend_code"])
+                lines.append(
+                    f"[F-{r['legend_code']}] {e['notation'] or ''}: {e['description'][:200]} "
+                    f"({r['km2']} km²; mean score {r['mean_score']:.2f}; {r['share_top3']:.0%} in the top 3%, {r['share_top1']:.0%} in the top 1%)"
+                )
+        if cell:
+            formation = self.data.formation_at(cell.lon, cell.lat)
+            if formation is not None:
+                codes.append(formation)
+            km = lambda reach, v: distance_phrase(reach, v)  # noqa: E731
+            top = cell.top * 100
+            lines.append("Selected cell (cite as [C-cell]):")
+            lines.append(
+                f"[C-cell] The cell selected on the map: score {cell.score:.2f} of 1, "
+                f"{'in the top 0.1%' if top < 0.1 else f'in the top {top:.1f}%'} of the map. "
+                f"Host: {'on a Triassic formation' if cell.trias else 'not on the Trias'} ({w['host'] * cell.trias:.2f} of {w['host']}). "
+                f"Basement-cover contact {km(m['contact_reach_m'], cell.contact)} away ({w['contact'] * cell.contact:.2f} of {w['contact']}). "
+                f"Nearest mapped fault {km(m['fault_reach_m'], cell.faults)} away ({w['faults'] * cell.faults:.2f} of {w['faults']}). "
+                f"Formation at the cell: {f'[F-{formation}]' if formation is not None else 'none mapped'}."
+            )
+        return lines, codes
+
+    def gather(self, question: str, plan: Plan, cell: Cell | None = None) -> tuple[str, list[int], list[dict], list[dict]]:
         """Build the evidence text; return it with the formation codes, holes and sites it covers."""
         holes = filter_boreholes(self.data.boreholes, plan.boreholes)
         sites = filter_sites(self.data.sites, plan.sites)
@@ -226,6 +306,13 @@ class AskEngine:
         if plan.legend_query or not (holes or sites):
             query = f"{question} {plan.legend_query or ''}".strip()
             retrieved = [code for code, _ in self.index.search(query, RETRIEVED_FORMATIONS)]
+        fav_lines: list[str] = []
+        fav_codes: list[int] = []
+        if plan.favourability and self.fav:
+            fav_lines, fav_codes = self.favourability_lines(plan, cell)
+            # the ranked formations replace the legend search when the question is only about favourability
+            if not plan.legend_query:
+                retrieved = []
         formations = list(dict.fromkeys([*host_codes, *retrieved]))
 
         lines = []
@@ -269,11 +356,18 @@ class AskEngine:
                 lines.append("Formations the matched mineral sites lie on, most frequent first: " + ", ".join(f"[F-{c}] {n}" for c, n in site_hosts.most_common(HOST_FORMATIONS)))
             if hole_hosts:
                 lines.append("Formations at the collars of the matched boreholes (surface rock, not the rock at depth): " + ", ".join(f"[F-{c}] {n}" for c, n in hole_hosts.most_common(HOST_FORMATIONS)))
+        if fav_lines:
+            if lines:
+                lines.append("")
+            lines.extend(fav_lines)
+        formations = list(dict.fromkeys([*formations, *fav_codes]))
         return "\n".join(lines), formations, holes, sites
 
-    def _result(self, question, plan, answer, cited, holes, sites, timings) -> dict:
+    def _result(self, question, plan, answer, cited, holes, sites, timings, cell: Cell | None = None) -> dict:
         cited_f = cited.get("F", [])
         points = [(h["lon"], h["lat"]) for h in holes] + [(s["lon"], s["lat"]) for s in sites]
+        if cell:
+            points.append((cell.lon, cell.lat))
         if points:
             xs, ys = zip(*points)
             bbox = [min(xs), min(ys), max(xs), max(ys)]
@@ -292,8 +386,11 @@ class AskEngine:
                 "boreholes": _describe(plan.boreholes) if plan.boreholes.get("include") else None,
                 "sites": _describe(plan.sites) if plan.sites.get("include") else None,
                 "area": plan.area,
+                "favourability": plan.favourability and self.fav is not None,
+                "cell": cell is not None,
             },
-            "plan": {"area": plan.area, "legend_query": plan.legend_query, "boreholes": plan.boreholes, "sites": plan.sites},
+            "plan": {"area": plan.area, "legend_query": plan.legend_query, "boreholes": plan.boreholes, "sites": plan.sites, "favourability": plan.favourability},
+            "notes": FAVOURABILITY_NOTES if (plan.favourability and self.fav is not None) else [],
             "model": self.llm.model,
             "timings": {k: round(v, 1) for k, v in timings.items()},
         }
@@ -320,6 +417,14 @@ def apply_depth_phrases(plan: Plan, question: str) -> Plan:
     return plan
 
 
+def distance_phrase(reach_m: float, membership: float) -> str:
+    """Distance recovered from a linear-decay membership, as the app's panel words it."""
+    if membership <= 0:
+        return f"more than {reach_m / 1000:g} km"
+    km = (1 - membership) * reach_m / 1000
+    return "less than 0.1 km" if km < 0.1 else f"about {km:.1f} km"
+
+
 def _on(r: dict) -> str:
     return f"[F-{r['formation']}]" if r.get("formation") is not None else "no mapped formation"
 
@@ -333,9 +438,14 @@ def _describe(f: dict) -> str:
     return ", ".join(parts) if parts else "no filter (all)"
 
 
-def validate_citations(text: str, formations: set[int], holes: set[str], sites: set[int]) -> tuple[str, dict]:
-    """Keep only citations that point at evidence; drop the others from the text."""
-    cited: dict[str, list] = {"F": [], "B": [], "S": []}
+def validate_citations(
+    text: str, formations: set[int], holes: set[str], sites: set[int], extra: set[str] = frozenset()
+) -> tuple[str, dict]:
+    """Keep only citations that point at evidence; drop the others from the text.
+
+    `extra` holds whole tags that are in the evidence, such as "M-model" and "C-cell".
+    """
+    cited: dict[str, list] = {"F": [], "B": [], "S": [], "M": [], "C": []}
 
     def check(m: re.Match) -> str:
         kind, ref = m.group(1), m.group(2)
@@ -343,6 +453,7 @@ def validate_citations(text: str, formations: set[int], holes: set[str], sites: 
             (kind == "F" and ref.isdigit() and int(ref) in formations)
             or (kind == "B" and ref in holes)
             or (kind == "S" and ref.isdigit() and int(ref) in sites)
+            or (kind in "MC" and f"{kind}-{ref}" in extra)
         )
         if not valid:
             return ""
@@ -351,6 +462,7 @@ def validate_citations(text: str, formations: set[int], holes: set[str], sites: 
             cited[kind].append(value)
         return m.group(0)
 
+    text = GROUPED.sub(lambda m: " ".join(f"[{t.strip()}]" for t in re.split(r"[,;]", m.group(1))), text)
     cleaned = CITATION.sub(check, text)
     cleaned = re.sub(r"[ \t]+([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", cleaned)).strip()
     return cleaned, cited

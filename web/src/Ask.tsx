@@ -8,7 +8,8 @@ export type AskResult = {
   boreholes: string[];
   sites: number[];
   bbox: [number, number, number, number] | null;
-  filters: { boreholes: string | null; sites: string | null; area: string };
+  filters: { boreholes: string | null; sites: string | null; area: string; favourability?: boolean; cell?: boolean };
+  notes?: string[];
   model: string;
   timings: Record<string, number>;
 };
@@ -16,14 +17,18 @@ export type AskResult = {
 export type AskTarget =
   | { type: 'formation'; code: number }
   | { type: 'borehole'; hole: Borehole }
-  | { type: 'site'; index: number };
+  | { type: 'site'; index: number }
+  | { type: 'model' }
+  | { type: 'cell' };
 
 const EXAMPLES = [
   'Which rocks host the lead-zinc mineralisation around Largentière?',
   'Which boreholes are deeper than 500 m, and why were they drilled?',
   'Où trouve-t-on de la barytine en Ardèche ?',
 ];
-const CITATION = /\[(F|B|S)-([A-Za-z0-9_/]+)\]/g;
+const FAVOURABILITY_EXAMPLE = 'Which formations rank highest for lead-zinc favourability, and why?';
+const CELL_EXAMPLE = 'Why does the selected cell rank where it does?';
+const CITATION = /\[(F|B|S|M|C)-([A-Za-z0-9_/]+)\]/g;
 
 type Props = {
   legend: Map<number, LegendEntry>;
@@ -32,11 +37,14 @@ type Props = {
   result: AskResult | null;
   onResult: (result: AskResult | null) => void;
   onPick: (target: AskTarget) => void;
+  /** The cell selected on the favourability layer, sent with the question. */
+  cell: { lon: number; lat: number } | null;
 };
 
 /** Ask the map: shown only when the local question server answers on /api. */
-export default function Ask({ legend, boreholes, sites, result, onResult, onPick }: Props) {
+export default function Ask({ legend, boreholes, sites, result, onResult, onPick, cell }: Props) {
   const [available, setAvailable] = useState<string | null>(null);
+  const [favourability, setFavourability] = useState(false);
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +52,10 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
   useEffect(() => {
     fetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
-      .then((h: { ok: boolean; model: string } | null) => setAvailable(h?.ok ? h.model : null))
+      .then((h: { ok: boolean; model: string; favourability?: boolean } | null) => {
+        setAvailable(h?.ok ? h.model : null);
+        setFavourability(Boolean(h?.favourability));
+      })
       .catch(() => setAvailable(null));
   }, []);
 
@@ -60,7 +71,7 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
       const r = await fetch('/api/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q }),
+        body: JSON.stringify(cell ? { question: q, cell } : { question: q }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `HTTP ${r.status}`);
       onResult((await r.json()) as AskResult);
@@ -77,6 +88,20 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
   };
 
   const chip = (kind: string, ref: string, key: number): ReactNode => {
+    if (kind === 'M') {
+      return (
+        <button key={key} className="cite" title="Expert-weighted favourability model (see the layer's legend)" onClick={() => onPick({ type: 'model' })}>
+          favourability model
+        </button>
+      );
+    }
+    if (kind === 'C') {
+      return (
+        <button key={key} className="cite" title="The cell selected on the map" onClick={() => onPick({ type: 'cell' })}>
+          selected cell
+        </button>
+      );
+    }
     if (kind === 'F') {
       const entry = legend.get(Number(ref));
       return (
@@ -141,7 +166,7 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
       </form>
       {!result && !busy && (
         <div className="examples">
-          {EXAMPLES.map((q) => (
+          {[...EXAMPLES, ...(favourability ? [cell ? CELL_EXAMPLE : FAVOURABILITY_EXAMPLE] : [])].map((q) => (
             <button key={q} onClick={() => void ask(q)}>
               {q}
             </button>
@@ -153,8 +178,14 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
       {result && (
         <div className="answer">
           <p>{renderAnswer(result.answer)}</p>
+          {result.notes?.map((n) => (
+            <p key={n} className="note">
+              {n}
+            </p>
+          ))}
           <p className="hint">
             Searched {result.filters.area === 'district' ? 'the district' : 'all of Ardèche'}
+            {result.filters.favourability && <> · favourability{result.filters.cell ? ', selected cell' : ''}</>}
             {result.filters.boreholes && <> · boreholes: {result.filters.boreholes}</>}
             {result.filters.sites && <> · sites: {result.filters.sites}</>}
             {'. '}

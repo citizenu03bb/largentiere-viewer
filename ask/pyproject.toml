@@ -10,6 +10,7 @@ dependencies = [
     "numpy>=1.26",
     "geopandas>=1.0",
     "pyogrio>=0.10",
+    "pillow>=13.0.0",
 ]
 
 [project.scripts]

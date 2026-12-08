@@ -86,6 +86,17 @@ Each question goes through three steps:
    evidence, and the app turns the rest into clickable chips. The filters
    used are shown under the answer, so a misread question is visible.
 
+With the favourability layer built, the service can also explain it.
+Questions such as "which formations rank highest, and why?" get the model's
+weights and test result, plus the best-ranked formations with their share
+of top-ranked cells. With a cell selected on the layer, "why does the
+selected cell rank where it does?" gets that cell's score and each layer's
+contribution. The service reads the same files as the app, so the numbers
+match the panel. These answers cite the model and the cell as chips, and
+the app always adds two fixed notes under them: the score is a hand-weighted
+ranking, not a probability of ore, and its fault layer mostly measures
+faults younger than the ore. The notes come from code, not from the model.
+
 Tests use a fake model (`cd ask && uv run pytest`).
 
 ## Limits

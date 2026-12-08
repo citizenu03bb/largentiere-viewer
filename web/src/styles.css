@@ -197,3 +197,5 @@ footer {
 .cell .contribution .hint { margin: 2px 0 0; }
 .cell .bar { height: 6px; background: rgba(0, 0, 0, 0.08); border-radius: 3px; overflow: hidden; }
 .cell .bar > div { height: 100%; background: rgb(227, 74, 51); }
+
+.answer .note { font-size: 12px; border-left: 3px solid rgb(227, 74, 51); padding-left: 8px; margin: 6px 0; color: #444; }

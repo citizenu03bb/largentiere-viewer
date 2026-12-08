@@ -143,3 +143,13 @@ def test_web_mercator_bounds_cover_the_source_area():
     out, (west, south, east, north) = to_web_mercator({"a": img}, grid, (800000.0, 6388000.0, 802000.0, 6390000.0))
     assert 4.0 < west < east < 4.6 and 44.3 < south < north < 44.8
     assert out["a"].shape[0] == 4 and out["a"][3].max() == 255
+
+
+def test_formation_stats_rank_formations_by_top_share():
+    from geoviewer_pipeline.prospectivity import formation_stats
+
+    score = np.array([[0.9] * 30 + [0.1] * 30 + [0.5] * 5], "float32")
+    codes = np.array([[7] * 30 + [8] * 30 + [9] * 5])
+    rows = formation_stats(score, codes, np.ones_like(codes, bool), [0.8, 0.4, 0.05])
+    assert [r["legend_code"] for r in rows] == [7, 8]  # 9 is too small to report
+    assert rows[0]["share_top1"] == 1.0 and rows[1]["share_top3"] == 0.0 and rows[1]["share_top10"] == 1.0

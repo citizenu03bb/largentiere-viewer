@@ -60,6 +60,13 @@ class MapData:
         areas = metric.geometry.area.groupby(metric["legend_code"]).sum() / 1e6
         self.district_area_km2 = {int(k): round(float(v), 2) for k, v in areas.items() if v > 0.005}
 
+    def formation_at(self, lon: float, lat: float) -> int | None:
+        """Legend code of the polygon at this point, or None off the map."""
+        from shapely.geometry import Point
+
+        hits = self.geology[self.geology.geometry.contains(Point(lon, lat))]
+        return int(hits["legend_code"].iloc[0]) if not hits.empty else None
+
     def formation_bounds(self, codes: list[int]) -> tuple[float, float, float, float] | None:
         """Bounds of these formations inside the district, or None if absent there."""
         if not codes:

@@ -26,12 +26,14 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import rasterio
+from shapely.geometry import box
 from rasterio import features
 from rasterio.transform import from_origin
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 from scipy import ndimage
 
-from .build import ROOT, build_faults, build_mineral_sites, layer_path
+from .boreholes import DISTRICT_BBOX
+from .build import ROOT, build_faults, build_geology, build_mineral_sites, layer_path
 
 DEPTS = ("007", "030")
 CELL_M = 100.0
@@ -219,6 +221,7 @@ WEB_CLASSES = [
 ]  # a top 10–25% class was dropped: it shaded nearly every cell within 100 m of a fault
 WEB_ALPHA = 215
 WEB_DEPT = "007"  # the app shows the Ardèche map; the score itself uses both departments
+FORMATION_MIN_CELLS = 20  # 0.2 km²: smaller slivers make noisy shares
 
 
 def class_image(score: np.ndarray, on_map: np.ndarray, show: np.ndarray) -> tuple[np.ndarray, list[float]]:
@@ -280,7 +283,31 @@ def write_png(path: Path, bands: np.ndarray) -> None:
             dst.write(bands)
 
 
-def export_web(ev: Evidence, score: np.ndarray, units: gpd.GeoDataFrame, report: dict, web: Path) -> dict:
+def formation_stats(score: np.ndarray, codes: np.ndarray, area: np.ndarray, thresholds: list[float]) -> list[dict]:
+    """Per legend code inside `area`: mean score and the share of its cells in each top class."""
+    rows = []
+    for code in np.unique(codes[area & (codes > 0)]):
+        cells = area & (codes == code)
+        n = int(cells.sum())
+        if n < FORMATION_MIN_CELLS:
+            continue
+        s = score[cells]
+        row = {"legend_code": int(code), "km2": round(n * 0.01, 2), "mean_score": round(float(s.mean()), 3)}
+        for (top, _, _), t in zip(WEB_CLASSES, thresholds):
+            row[f"share_top{round(top * 100)}"] = round(float((s >= t).mean()), 3)
+        rows.append(row)
+    return sorted(rows, key=lambda r: (-r["share_top3"], -r["mean_score"]))
+
+
+def district_mask(grid: Grid) -> np.ndarray:
+    lat0, lon0, lat1, lon1 = DISTRICT_BBOX
+    box_l93 = gpd.GeoSeries([box(lon0, lat0, lon1, lat1)], crs=4326).to_crs(2154)
+    return features.rasterize(((g, 1) for g in box_l93), out_shape=grid.shape, transform=grid.transform, fill=0, dtype="uint8").astype(bool)
+
+
+def export_web(
+    ev: Evidence, score: np.ndarray, units: gpd.GeoDataFrame, report: dict, web: Path, legend_codes: np.ndarray | None = None
+) -> dict:
     dept_units = units[units["dept"] == WEB_DEPT]
     show = features.rasterize(
         ((g, 1) for g in dept_units.geometry), out_shape=ev.grid.shape, transform=ev.grid.transform, fill=0, dtype="uint8"
@@ -310,6 +337,12 @@ def export_web(ev: Evidence, score: np.ndarray, units: gpd.GeoDataFrame, report:
             "within_trias_auc_ci90": [round(x, 2) for x in report["post_hoc"]["within_trias_auc_model_ci90"]],
         },
     }
+    if legend_codes is not None:
+        # Which formations rank high, for the question service: Largentière district and all of Ardèche.
+        meta["formations"] = {
+            "district": formation_stats(score, legend_codes, show & district_mask(ev.grid), thresholds),
+            "ardeche": formation_stats(score, legend_codes, show, thresholds),
+        }
     (web / "favourability.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     return meta
 
@@ -363,7 +396,11 @@ def run(raw: Path, out: Path, web: Path | None = None) -> dict:
                         on_map=ev.on_map, transform=np.array([grid.x0, grid.y0, grid.cell]))
     (out / "prospectivity.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
     if web is not None:
-        export_web(ev, score, units, report, web)
+        geology, _ = build_geology(raw, WEB_DEPT)
+        codes = features.rasterize(
+            zip(geology.geometry, geology["legend_code"].astype(int)), out_shape=grid.shape, transform=grid.transform, fill=0, dtype="int32"
+        )
+        export_web(ev, score, units, report, web, codes)
     return report
 
 

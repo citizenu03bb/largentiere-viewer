@@ -1,3 +1,7 @@
+import tempfile
+from pathlib import Path
+
+import numpy as np
 import json
 
 import geopandas as gpd
@@ -91,7 +95,7 @@ def test_filters(data):
 
 def test_validate_citations_drops_invented_references():
     text, cited = validate_citations("Lead sits in sandstone [F-1] [F-99], see [B-BSS1] and [S-7].", {1}, {"BSS1"}, {0})
-    assert cited == {"F": [1], "B": ["BSS1"], "S": []}
+    assert cited == {"F": [1], "B": ["BSS1"], "S": [], "M": [], "C": []}
     assert "[F-99]" not in text and "[S-7]" not in text and text.endswith("see [B-BSS1] and.")
 
 
@@ -116,7 +120,7 @@ def test_ask_end_to_end(data, tmp_path):
     assert "1 of the matched mineral sites lie on it" in evidence and "1 of the matched boreholes start (collar) on it" in evidence
     assert "hosts" not in evidence
     assert result["boreholes"] == ["BSS1"] and result["sites"] == [0]
-    assert result["cited"] == {"F": [1, 2], "B": ["BSS1"], "S": [0]}  # [F-2] came from legend search: valid
+    assert result["cited"] == {"F": [1, 2], "B": ["BSS1"], "S": [0], "M": [], "C": []}  # [F-2] came from legend search: valid
     assert "[B-BSS9]" not in result["answer"]
     assert result["bbox"] == [4.2, 44.5, 4.21, 44.51]
 
@@ -147,7 +151,7 @@ def test_points_off_the_map_have_no_formation_tag(data, tmp_path):
 def test_api(data, tmp_path):
     llm = FakeLLM([plan_json(legend_query="calcaires"), "Limestone [F-2]."])
     client = TestClient(create_app(AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path))))
-    assert client.get("/api/health").json() == {"ok": True, "model": "fake"}
+    assert client.get("/api/health").json() == {"ok": True, "model": "fake", "favourability": False}
     r = client.post("/api/ask", json={"question": "Where is the limestone?"})
     assert r.status_code == 200 and r.json()["formations"] == [2]
     assert client.post("/api/ask", json={"question": ""}).status_code == 422
@@ -172,3 +176,83 @@ def test_depth_phrases_override_the_model(question, expected):
 def test_no_depth_phrase_keeps_plan():
     plan = Plan.parse(plan_json(boreholes={"include": True, "purposes": ["water"], "substances": [], "min_depth": 10, "max_depth": None}), "Water wells?")
     assert apply_depth_phrases(plan, "Water wells?").boreholes["min_depth"] == 10.0
+
+
+# --- favourability -------------------------------------------------------------------
+
+def make_fav():
+    """A 2 x 2 evidence image over the test map: west column on the Trias, east column not."""
+    from geoviewer_ask.favourability import Favourability
+
+    evidence = np.zeros((2, 2, 4), np.uint8)
+    evidence[..., 3] = 255
+    evidence[:, 0, :3] = [255, 255, 128]  # Trias, at the contact, fault ~0.5 km away
+    evidence[:, 1, :3] = [128, 0, 255]  # not Trias, far from the contact, on a fault
+    meta = {
+        "bounds": [4.15, 44.45, 4.45, 44.60],
+        "weights": {"host": 0.5, "contact": 0.3, "faults": 0.2},
+        "contact_reach_m": 3000.0,
+        "fault_reach_m": 1000.0,
+        "score_quantiles": [round(i / 1000, 3) for i in range(1001)],
+        "test": {"sites_on_trias": 9, "within_trias_auc": 0.74, "within_trias_auc_ci90": [0.61, 0.86]},
+        "formations": {"district": [{"legend_code": 1, "km2": 10.0, "mean_score": 0.9, "share_top1": 0.5, "share_top3": 1.0, "share_top10": 1.0}]},
+    }
+    return Favourability(meta, evidence)
+
+
+def test_cell_lookup_matches_the_app_encoding():
+    fav = make_fav()
+    west = fav.cell_at(4.20, 44.50)
+    assert west.trias and west.contact == 1.0 and west.score == pytest.approx(0.5 + 0.3 + 0.2 * 128 / 255)
+    assert west.top == pytest.approx(1 - west.score, abs=0.002)
+    east = fav.cell_at(4.40, 44.50)
+    assert not east.trias and east.score == pytest.approx(0.2)
+    assert fav.cell_at(5.0, 44.50) is None
+
+
+def test_favourability_question_cites_model_cell_and_formation(data):
+    llm = FakeLLM([
+        plan_json(),  # the model misses the favourability flag: the wording sets it
+        "This cell ranks high because it is on the Trias [C-cell] in the arkoses [F-1], per the model [M-model]. Also [C-other] [M-x].",
+    ])
+    engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=Path(tempfile.mkdtemp())), fav=make_fav())
+    result = engine.ask("Why does this cell rank high?", cell=(4.20, 44.50))
+    evidence = llm.prompts[-1]
+    assert "[M-model]" in evidence and "[C-cell]" in evidence and "Formation at the cell: [F-1]" in evidence
+    assert "NE-SW faults younger than the ore" in evidence
+    assert result["cited"]["C"] == ["cell"] and result["cited"]["M"] == ["model"] and result["cited"]["F"] == [1]
+    assert "[C-other]" not in result["answer"] and "[M-x]" not in result["answer"]
+    assert result["filters"]["favourability"] and result["filters"]["cell"]
+    assert any("NE-SW" in n for n in result["notes"])
+    assert result["bbox"] == [4.20, 44.50, 4.20, 44.50]
+
+
+def test_no_model_citations_without_the_layer(data):
+    llm = FakeLLM([plan_json(favourability=True), "Ranked by [M-model] on [F-1]."])
+    engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=Path(tempfile.mkdtemp())), fav=None)
+    result = engine.ask("Where is lead-zinc most favourable?", cell=(4.20, 44.50))
+    assert "[M-model]" not in result["answer"] and not result["filters"]["favourability"]
+
+
+def test_api_passes_the_selected_cell(data):
+    llm = FakeLLM([plan_json(favourability=True), "Top [C-cell]."])
+    engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=Path(tempfile.mkdtemp())), fav=make_fav())
+    client = TestClient(create_app(engine))
+    r = client.post("/api/ask", json={"question": "Why this score?", "cell": {"lon": 4.2, "lat": 44.5}})
+    assert r.status_code == 200 and r.json()["cited"]["C"] == ["cell"]
+    assert client.post("/api/ask", json={"question": "Why?", "cell": {"lon": 400, "lat": 0}}).status_code == 422
+
+
+def test_grouped_citations_are_split_then_checked():
+    from geoviewer_ask.engine import validate_citations
+
+    text, cited = validate_citations("Rocks [F-1, F-9; M-model].", {1}, set(), set(), {"M-model"})
+    assert text == "Rocks [F-1] [M-model]." and cited["F"] == [1] and cited["M"] == ["model"]
+
+
+def test_distance_phrase_matches_the_panel():
+    from geoviewer_ask.engine import distance_phrase
+
+    assert distance_phrase(1000, 0) == "more than 1 km"
+    assert distance_phrase(1000, 0.99) == "less than 0.1 km"
+    assert distance_phrase(3000, 0.7) == "about 0.9 km"

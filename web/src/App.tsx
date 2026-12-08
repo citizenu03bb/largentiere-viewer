@@ -269,6 +269,22 @@ export default function App() {
       }),
     ];
 
+    // The cell explained in the selection panel, ringed so it can be found after a fly-to.
+    const cellMarker = new ScatterplotLayer<{ position: [number, number] }>({
+      id: 'selected-cell',
+      data: selection?.type === 'cell' ? [{ position: [selection.lon, selection.lat] }] : [],
+      getPosition: (d) => d.position,
+      stroked: true,
+      filled: false,
+      getLineColor: RING,
+      getLineWidth: 3,
+      lineWidthUnits: 'pixels',
+      getRadius: 70, // metres: a ring just wider than the 100 m cell
+      radiusMinPixels: 8,
+      ...offset,
+    });
+    mapLayers.push(cellMarker);
+
     if (!is3d) return [...mapLayers, collars];
 
     const terrain = new TerrainLayer({
@@ -286,7 +302,7 @@ export default function App() {
     });
     // Underground traces are drawn before the terrain, so a see-through surface shows them.
     return [traces, terrain, ...mapLayers, collars];
-  }, [is3d, exaggeration, surfaceOpacity, boreholes, sites, lit, visible, opacity, legend, showLabels, favMeta]);
+  }, [is3d, exaggeration, surfaceOpacity, boreholes, sites, lit, visible, opacity, legend, showLabels, favMeta, selection]);
 
   const onClick = (info: PickingInfo) => {
     // With the favourability layer on, a click on the ground explains that cell;
@@ -359,6 +375,14 @@ export default function App() {
   };
 
   const pick = (target: AskTarget) => {
+    if (target.type === 'model') {
+      setVisible((v) => ({ ...v, favourability: true }));
+      return;
+    }
+    if (target.type === 'cell') {
+      if (selection?.type === 'cell') flyTo({ ...viewState, longitude: selection.lon, latitude: selection.lat, zoom: Math.max(viewState.zoom, 13) });
+      return;
+    }
     if (target.type === 'formation') {
       const entry = legend.get(target.code);
       if (entry) setSelection({ type: 'formation', entry });
@@ -405,7 +429,15 @@ export default function App() {
         <p className="subtitle">BRGM 1:50 000 geology of Ardèche, with mapped mineral occurrences and boreholes</p>
         {loading && <p className="loading">Loading geology…</p>}
 
-        <Ask legend={legend} boreholes={boreholes} sites={sites} result={answer} onResult={showAnswer} onPick={pick} />
+        <Ask
+          legend={legend}
+          boreholes={boreholes}
+          sites={sites}
+          result={answer}
+          onResult={showAnswer}
+          onPick={pick}
+          cell={visible.favourability && selection?.type === 'cell' ? { lon: selection.lon, lat: selection.lat } : null}
+        />
 
         <section>
           <h2>View</h2>
@@ -596,8 +628,11 @@ function SelectionPanel({ selection, meta }: { selection: Selection | null; meta
 
 function CellPanel({ cell, meta }: { cell: Cell; meta: FavourabilityMeta }) {
   const w = meta.weights;
-  const km = (reach: number, membership: number) =>
-    membership <= 0 ? `more than ${reach / 1000} km` : `about ${((1 - membership) * reach / 1000).toFixed(1)} km`;
+  const km = (reach: number, membership: number) => {
+    if (membership <= 0) return `more than ${reach / 1000} km`;
+    const d = ((1 - membership) * reach) / 1000;
+    return d < 0.1 ? 'less than 0.1 km' : `about ${d.toFixed(1)} km`;
+  };
   const rows = [
     {
       label: 'Host rock',

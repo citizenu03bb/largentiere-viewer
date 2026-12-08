@@ -133,5 +133,10 @@ It also writes the app's layer to `web/public/data/`:
 - `evidence.png`: the three layers packed in its colour channels, read by the "why this cell" panel.
 - `favourability.json`: bounds, weights, class thresholds and score quantiles.
 
+The question service (`ask/`) reads `favourability.json` and `evidence.png` too, so
+it can explain a formation's or a selected cell's rank with the same numbers.
+The per-formation shares in the JSON cover the Largentière district and all of
+Ardèche.
+
 A wider top 10–25% class was dropped from the display: it shaded nearly every
 cell within 100 m of a fault, which is the weakest layer.

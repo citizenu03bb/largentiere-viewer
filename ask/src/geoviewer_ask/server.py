@@ -10,14 +10,21 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from .engine import AskEngine
+from .favourability import Favourability
 from .llm import OllamaLLM
 from .mapdata import MapData
 
 log = logging.getLogger("geoviewer_ask")
 
 
+class Point(BaseModel):
+    lon: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90)
+
+
 class Question(BaseModel):
     question: str = Field(min_length=3, max_length=500)
+    cell: Point | None = None  # the cell selected on the favourability layer
 
 
 def create_app(engine: AskEngine) -> FastAPI:
@@ -25,12 +32,12 @@ def create_app(engine: AskEngine) -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"ok": True, "model": engine.llm.model}
+        return {"ok": True, "model": engine.llm.model, "favourability": engine.fav is not None}
 
     @app.post("/api/ask")
     def ask(q: Question) -> dict:
         try:
-            return engine.ask(q.question.strip())
+            return engine.ask(q.question.strip(), (q.cell.lon, q.cell.lat) if q.cell else None)
         except httpx.HTTPError as exc:
             log.exception("model call failed")
             raise HTTPException(503, f"The local model did not answer: {exc}") from exc
@@ -49,5 +56,5 @@ def main(argv: list[str] | None = None) -> None:
     if not llm.available():
         raise SystemExit(f"Ollama at {llm.url} needs the models {llm.model} and {llm.embed_model} (ollama pull ...)")
     print("Loading map data and the legend index…")
-    engine = AskEngine(MapData.load(), llm)
+    engine = AskEngine(MapData.load(), llm, fav=Favourability.load())
     uvicorn.run(create_app(engine), host="127.0.0.1", port=args.port)
