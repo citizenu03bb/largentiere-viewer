@@ -103,3 +103,43 @@ def test_compare_flags_a_clear_win_only():
     assert better["model_beats_baseline"] and better["difference"] == pytest.approx(0.1)
     mixed = compare(np.array([0.9, 0.1, 0.9, 0.1]), np.array([0.5, 0.5, 0.5, 0.5]))
     assert not mixed["model_beats_baseline"]
+
+
+def test_class_image_paints_top_shares_and_leaves_the_rest_clear():
+    from geoviewer_pipeline.prospectivity import WEB_CLASSES, class_image
+
+    score = np.linspace(0.01, 1.0, 100, dtype="float32").reshape(10, 10)
+    on_map = np.ones_like(score, bool)
+    rgba, thresholds = class_image(score, on_map, on_map)
+    assert thresholds == sorted(thresholds, reverse=True)
+    painted = rgba[..., 3] > 0
+    assert painted.sum() == 10  # top 10% of the area
+    assert tuple(rgba.reshape(-1, 4)[-1, :3]) == WEB_CLASSES[0][2]  # best cell in the top class
+    hidden = np.zeros_like(on_map)
+    assert class_image(score, on_map, hidden)[0][..., 3].sum() == 0
+
+
+def test_evidence_image_packs_layers_for_the_browser():
+    from geoviewer_pipeline.prospectivity import Evidence, evidence_image
+
+    grid = Grid(0, 300, 3, 1, 100.0)
+    ev = Evidence(
+        grid=grid,
+        on_map=np.ones((1, 3), bool),
+        host=np.array([[1, 0, 0]], "float32"),
+        contact=np.array([[1.0, 0.5, 0.0]], "float32"),
+        faults=np.array([[0.0, 0.2, 1.0]], "float32"),
+    )
+    rgba = evidence_image(ev, np.array([[True, True, False]]))
+    assert rgba[0].tolist() == [[255, 255, 0, 255], [128, 128, 51, 255], [0, 0, 0, 255]]
+
+
+def test_web_mercator_bounds_cover_the_source_area():
+    from geoviewer_pipeline.prospectivity import to_web_mercator
+
+    # a 2 km square near Largentière in Lambert-93
+    grid = Grid(800000.0, 6390000.0, 20, 20, 100.0)
+    img = np.full((20, 20, 4), 255, np.uint8)
+    out, (west, south, east, north) = to_web_mercator({"a": img}, grid, (800000.0, 6388000.0, 802000.0, 6390000.0))
+    assert 4.0 < west < east < 4.6 and 44.3 < south < north < 44.8
+    assert out["a"].shape[0] == 4 and out["a"][3].max() == 255

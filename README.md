@@ -113,7 +113,13 @@ Tests use a fake model (`cd ask && uv run pytest`).
   tile): the first 3D view takes about 2 s on a desktop GPU, and new
   terrain streams in as you move.
 
-## Favourability model (experimental, not in the app yet)
+## Favourability model (experimental)
+
+![Favourability layer: the Triassic belt shaded by rank, with the "why this cell" panel](docs/screenshots/favourability.webp)
+
+The layer "Pb-Zn favourability (experimental)" shades the top 10% of the map
+in three classes, in 2D and draped in 3D. With it on, a click on the ground
+shows that 100 m cell's score, its rank and what each layer contributes.
 
 [docs/prospectivity.md](docs/prospectivity.md) ranks 100 m cells of the
 Ardèche and Gard maps for Largentière-type Pb-Zn. There are only 9
@@ -148,8 +154,8 @@ cd web && npm install && npm run dev
 # 4. Optional: ask the map (Ollama with gemma4:e4b-it-q4_K_M and embeddinggemma)
 cd ask && uv run ask-server   # listens on 127.0.0.1:8791; the app proxies /api to it
 
-# 5. Optional: favourability model (needs the Gard map too, department 030, in data/raw)
-cd pipeline && uv run prospectivity   # writes data/derived/
+# 5. Optional: favourability layer (needs the Gard map too, department 030, in data/raw)
+cd pipeline && uv run prospectivity   # writes data/derived/ and the layer into web/public/data/
 ```
 
 ## Data and licences

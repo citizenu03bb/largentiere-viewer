@@ -127,3 +127,11 @@ above random, which is encouraging but weak.
 cd pipeline
 uv run prospectivity   # writes data/derived/evidence.npz and prospectivity.json
 ```
+
+It also writes the app's layer to `web/public/data/`:
+- `favourability.png`: the top 10% of the map in three classes, reprojected to Web Mercator and cut to Ardèche.
+- `evidence.png`: the three layers packed in its colour channels, read by the "why this cell" panel.
+- `favourability.json`: bounds, weights, class thresholds and score quantiles.
+
+A wider top 10–25% class was dropped from the display: it shaded nearly every
+cell within 100 m of a fault, which is the weakest layer.

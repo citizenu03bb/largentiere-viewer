@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import DeckGL from '@deck.gl/react';
 import { FlyToInterpolator, WebMercatorViewport, type Layer, type MapViewState, type PickingInfo } from '@deck.gl/core';
-import { GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
+import { BitmapLayer, GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { TerrainLayer } from '@deck.gl/geo-layers';
 import { PathStyleExtension, _TerrainExtension as TerrainExtension, type PathStyleExtensionProps } from '@deck.gl/extensions';
 import { Map as BaseMap } from 'react-map-gl/maplibre';
@@ -22,6 +22,7 @@ import {
   type VeinFeature,
 } from './data';
 import Ask, { type AskResult, type AskTarget } from './Ask';
+import { FAVOURABILITY_URL, cellAt, loadEvidence, type Cell, type Evidence, type FavourabilityMeta } from './favourability';
 
 const LARGENTIERE: MapViewState = { longitude: 4.2939, latitude: 44.542, zoom: 12, pitch: 0, bearing: 0 };
 const ARDECHE: MapViewState = { longitude: 4.37, latitude: 44.8, zoom: 8.6, pitch: 0, bearing: 0 };
@@ -67,13 +68,14 @@ const PANEL_WIDTH = 360;
 const dim = (c: readonly number[], on: boolean): [number, number, number, number] => [c[0], c[1], c[2], on ? (c[3] ?? 255) : DIMMED];
 const tilt = (mode: Mode) =>
   mode === '3d' ? { pitch: PITCH_3D, bearing: BEARING_3D, maxPitch: 85 } : { pitch: 0, bearing: 0, maxPitch: 60 };
-type Visible = { geology: boolean; faults: boolean; veins: boolean; sites: boolean; boreholes: boolean };
+type Visible = { geology: boolean; favourability: boolean; faults: boolean; veins: boolean; sites: boolean; boreholes: boolean };
 type Selection =
   | { type: 'formation'; entry: LegendEntry; sheet?: number }
   | { type: 'site'; site: SiteFeature['properties'] }
   | { type: 'fault'; fault: FaultFeature['properties'] }
   | { type: 'vein'; vein: VeinFeature['properties'] }
-  | { type: 'borehole'; hole: Borehole };
+  | { type: 'borehole'; hole: Borehole }
+  | { type: 'cell'; cell: Cell; lon: number; lat: number };
 
 export default function App() {
   const [viewState, setViewState] = useState<MapViewState>({ ...LARGENTIERE, ...tilt(INITIAL_MODE) });
@@ -85,7 +87,16 @@ export default function App() {
   const [boreholes, setBoreholes] = useState<Borehole[]>([]);
   const [sites, setSites] = useState<SiteFeature[]>([]);
   const [answer, setAnswer] = useState<AskResult | null>(null);
-  const [visible, setVisible] = useState<Visible>({ geology: true, faults: true, veins: true, sites: true, boreholes: true });
+  const [visible, setVisible] = useState<Visible>({
+    geology: true,
+    favourability: false,
+    faults: true,
+    veins: true,
+    sites: true,
+    boreholes: true,
+  });
+  const [favMeta, setFavMeta] = useState<FavourabilityMeta | null>(null);
+  const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [opacity, setOpacity] = useState(0.7);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [loading, setLoading] = useState(true);
@@ -104,7 +115,16 @@ export default function App() {
     fetch(DATA_URL.sites)
       .then((r) => r.json() as Promise<{ features: SiteFeature[] }>)
       .then((fc) => setSites(fc.features));
+    // Optional layer: present only when the pipeline's prospectivity step has run.
+    fetch(FAVOURABILITY_URL.meta)
+      .then((r) => (r.ok ? (r.json() as Promise<FavourabilityMeta>) : null))
+      .then(setFavMeta)
+      .catch(() => setFavMeta(null));
   }, []);
+
+  useEffect(() => {
+    if (visible.favourability && favMeta && !evidence) loadEvidence(FAVOURABILITY_URL.evidence).then(setEvidence, () => setEvidence(null));
+  }, [visible.favourability, favMeta, evidence]);
 
   // What the last answer points at: the rest of the map is dimmed while it is shown.
   const lit = useMemo(
@@ -187,6 +207,19 @@ export default function App() {
         updateTriggers: { getFillColor: [legend, lit] },
         ...drape,
       }),
+      ...(favMeta
+        ? [
+            new BitmapLayer({
+              id: 'favourability',
+              image: FAVOURABILITY_URL.image,
+              bounds: favMeta.bounds,
+              visible: visible.favourability,
+              opacity: 0.9,
+              textureParameters: { minFilter: 'nearest', magFilter: 'nearest' },
+              ...drape,
+            }),
+          ]
+        : []),
       new GeoJsonLayer<FaultFeature['properties'], PathStyleExtensionProps<FaultFeature>>({
         id: 'faults',
         data: DATA_URL.faults,
@@ -253,9 +286,17 @@ export default function App() {
     });
     // Underground traces are drawn before the terrain, so a see-through surface shows them.
     return [traces, terrain, ...mapLayers, collars];
-  }, [is3d, exaggeration, surfaceOpacity, boreholes, sites, lit, visible, opacity, legend, showLabels]);
+  }, [is3d, exaggeration, surfaceOpacity, boreholes, sites, lit, visible, opacity, legend, showLabels, favMeta]);
 
   const onClick = (info: PickingInfo) => {
+    // With the favourability layer on, a click on the ground explains that cell;
+    // sites, faults, veins and boreholes still take precedence.
+    const onGround = !info.layer || !info.object || info.layer.id === 'geology';
+    if (visible.favourability && favMeta && evidence && onGround && info.coordinate) {
+      const [lon, lat] = info.coordinate;
+      const cell = cellAt(favMeta, evidence, lon, lat);
+      return setSelection(cell ? { type: 'cell', cell, lon, lat } : null);
+    }
     if (!info.layer || !info.object) return setSelection(null);
     if (info.layer.id.startsWith('boreholes')) return setSelection({ type: 'borehole', hole: info.object as Borehole });
     const props = (info.object as { properties?: Record<string, unknown> }).properties;
@@ -400,6 +441,7 @@ export default function App() {
           {(
             [
               ['geology', 'Geological formations'],
+              ...(favMeta ? ([['favourability', 'Pb-Zn favourability (experimental)']] as const) : []),
               ['faults', 'Faults and thrusts'],
               ['veins', 'Mapped veins'],
               ['sites', 'Mineral sites and old mines'],
@@ -419,8 +461,29 @@ export default function App() {
 
         <section>
           <h2>Selection</h2>
-          <SelectionPanel selection={selection} />
+          <SelectionPanel selection={selection} meta={favMeta} />
         </section>
+
+        {visible.favourability && favMeta && (
+          <section>
+            <h2>Pb-Zn favourability</h2>
+            <ul className="keys">
+              {favMeta.classes.map((c) => (
+                <li key={c.label}>
+                  <span className="swatch" style={{ background: `rgb(${c.color.join(',')})` }} />
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+            <p className="hint">
+              Ranks map cells for Largentière-type lead-zinc: Triassic host rock, nearness to the basement–cover contact, and nearness to
+              faults, with weights set by hand before testing. On the Trias, it ranks the {favMeta.test.sites_on_trias} known deposits above a
+              random cell (AUC {favMeta.test.within_trias_auc}, 90% interval {favMeta.test.within_trias_auc_ci90.join('–')}); being on the
+              Trias does most of the work. The fault layer mostly measures the large NE-SW faults, younger than the ore. A ranking, not a
+              resource estimate. Click a cell to see why it ranks where it does.
+            </p>
+          </section>
+        )}
 
         <section>
           <h2>Mineral sites</h2>
@@ -462,9 +525,11 @@ export default function App() {
   );
 }
 
-function SelectionPanel({ selection }: { selection: Selection | null }) {
+function SelectionPanel({ selection, meta }: { selection: Selection | null; meta: FavourabilityMeta | null }) {
   if (!selection) return <p className="hint">Click a formation, fault, vein, site or borehole.</p>;
   switch (selection.type) {
+    case 'cell':
+      return meta ? <CellPanel cell={selection.cell} meta={meta} /> : null;
     case 'formation': {
       const e = selection.entry;
       return (
@@ -527,4 +592,50 @@ function SelectionPanel({ selection }: { selection: Selection | null }) {
       );
     }
   }
+}
+
+function CellPanel({ cell, meta }: { cell: Cell; meta: FavourabilityMeta }) {
+  const w = meta.weights;
+  const km = (reach: number, membership: number) =>
+    membership <= 0 ? `more than ${reach / 1000} km` : `about ${((1 - membership) * reach / 1000).toFixed(1)} km`;
+  const rows = [
+    {
+      label: 'Host rock',
+      value: w.host * (cell.trias ? 1 : 0),
+      max: w.host,
+      why: cell.trias ? 'on a Triassic formation' : 'not on the Trias',
+    },
+    {
+      label: 'Basement–cover contact',
+      value: w.contact * cell.contact,
+      max: w.contact,
+      why: `${km(meta.contact_reach_m, cell.contact)} away`,
+    },
+    { label: 'Faults', value: w.faults * cell.faults, max: w.faults, why: `nearest mapped fault ${km(meta.fault_reach_m, cell.faults)} away` },
+  ];
+  const pct = cell.top * 100;
+  return (
+    <div className="cell">
+      <p>
+        <strong>Favourability {cell.score.toFixed(2)}</strong> of 1 ·{' '}
+        {pct < 0.1 ? 'top 0.1%' : `top ${pct < 10 ? pct.toFixed(1) : Math.round(pct)}%`} of the map
+        {cell.className ? '' : ' (not shaded)'}
+      </p>
+      {rows.map((r) => (
+        <div key={r.label} className="contribution">
+          <div className="contribution-label">
+            <span>{r.label}</span>
+            <span>
+              {r.value.toFixed(2)} / {r.max}
+            </span>
+          </div>
+          <div className="bar">
+            <div style={{ width: `${(r.value / r.max) * 100}%` }} />
+          </div>
+          <p className="hint">{r.why}</p>
+        </div>
+      ))}
+      <p className="hint">100 m cell; distances are from the 1:50 000 map. Deposits under younger cover are not represented.</p>
+    </div>
+  );
 }

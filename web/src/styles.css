@@ -191,3 +191,9 @@ footer {
 .error {
   color: #b00020;
 }
+
+.cell .contribution { margin: 6px 0; }
+.cell .contribution-label { display: flex; justify-content: space-between; font-size: 12px; }
+.cell .contribution .hint { margin: 2px 0 0; }
+.cell .bar { height: 6px; background: rgba(0, 0, 0, 0.08); border-radius: 3px; overflow: hidden; }
+.cell .bar > div { height: 100%; background: rgb(227, 74, 51); }

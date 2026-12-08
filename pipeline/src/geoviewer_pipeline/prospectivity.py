@@ -11,7 +11,7 @@ Evidence layers, each a 0-1 membership:
   F  faults (all directions): 1 - d / 1 km, floored at 0
 Score = 0.5 H + 0.3 C + 0.2 F. Baseline to beat: H alone.
 
-Usage: uv run prospectivity [--raw ../data/raw] [--out ../data/derived]
+Usage: uv run prospectivity [--raw ../data/raw] [--out ../data/derived] [--web ../web/public/data]
 """
 
 from __future__ import annotations
@@ -25,8 +25,10 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import rasterio
 from rasterio import features
 from rasterio.transform import from_origin
+from rasterio.warp import Resampling, calculate_default_transform, reproject
 from scipy import ndimage
 
 from .build import ROOT, build_faults, build_mineral_sites, layer_path
@@ -208,7 +210,111 @@ def compare(per_site_model: np.ndarray, per_site_base: np.ndarray, n_boot: int =
     }
 
 
-def run(raw: Path, out: Path) -> dict:
+# Web layer: classes by share of map area ranked at or above the cell, as in the
+# success-rate test. Cells below the last class stay transparent.
+WEB_CLASSES = [
+    (0.01, "Top 1% of the map", (165, 0, 38)),
+    (0.03, "Top 1–3%", (227, 74, 51)),
+    (0.10, "Top 3–10%", (252, 141, 89)),
+]  # a top 10–25% class was dropped: it shaded nearly every cell within 100 m of a fault
+WEB_ALPHA = 215
+WEB_DEPT = "007"  # the app shows the Ardèche map; the score itself uses both departments
+
+
+def class_image(score: np.ndarray, on_map: np.ndarray, show: np.ndarray) -> tuple[np.ndarray, list[float]]:
+    """RGBA image of the area classes, and the score thresholds that start each class."""
+    values = score[on_map]
+    thresholds = [float(np.quantile(values, 1 - top)) for top, _, _ in WEB_CLASSES]
+    rgba = np.zeros(score.shape + (4,), np.uint8)
+    # paint from the widest class to the narrowest, so the top classes win
+    for threshold, (_, _, color) in reversed(list(zip(thresholds, WEB_CLASSES))):
+        cells = show & (score >= threshold) & (score > 0)
+        rgba[cells, :3] = color
+        rgba[cells, 3] = WEB_ALPHA
+    return rgba, thresholds
+
+
+def evidence_image(ev: Evidence, show: np.ndarray) -> np.ndarray:
+    """Evidence packed for the browser: R = 0 off the map, 128 on it, 255 on the Trias;
+    G = contact membership, B = fault membership (0-255). Alpha is always 255, so the
+    browser cannot alter the colour channels when it decodes the image."""
+    rgba = np.zeros(ev.host.shape + (4,), np.uint8)
+    rgba[..., 0] = np.where(show, np.where(ev.host == 1, 255, 128), 0)
+    rgba[..., 1] = np.where(show, np.round(ev.contact * 255), 0)
+    rgba[..., 2] = np.where(show, np.round(ev.faults * 255), 0)
+    rgba[..., 3] = 255
+    return rgba
+
+
+def to_web_mercator(images: dict[str, np.ndarray], grid: Grid, bounds: tuple[float, float, float, float]):
+    """Reproject Lambert-93 RGBA images to EPSG:3857 over `bounds` (Lambert-93), nearest neighbour.
+
+    Returns the images and their [west, south, east, north] bounds in degrees, which
+    deck.gl's BitmapLayer maps linearly in Web Mercator.
+    """
+    minx, miny, maxx, maxy = bounds
+    col0, row0 = int((minx - grid.x0) // grid.cell), int((grid.y0 - maxy) // grid.cell)
+    col1, row1 = int(np.ceil((maxx - grid.x0) / grid.cell)), int(np.ceil((grid.y0 - miny) / grid.cell))
+    src_transform = from_origin(grid.x0 + col0 * grid.cell, grid.y0 - row0 * grid.cell, grid.cell, grid.cell)
+    w, h = col1 - col0, row1 - row0
+    left, top = grid.x0 + col0 * grid.cell, grid.y0 - row0 * grid.cell
+    dst_transform, dw, dh = calculate_default_transform(2154, 3857, w, h, left, top - h * grid.cell, left + w * grid.cell, top)
+    out = {}
+    for name, img in images.items():
+        dst = np.zeros((4, dh, dw), np.uint8)
+        reproject(
+            np.moveaxis(img[row0:row1, col0:col1], -1, 0), dst, src_transform=src_transform, src_crs=2154,
+            dst_transform=dst_transform, dst_crs=3857, resampling=Resampling.nearest,
+        )
+        out[name] = dst
+    west, north = dst_transform * (0, 0)
+    east, south = dst_transform * (dw, dh)
+    lon = lambda x: float(np.degrees(x / 6378137.0))
+    lat = lambda y: float(np.degrees(2 * np.arctan(np.exp(y / 6378137.0)) - np.pi / 2))
+    return out, [lon(west), lat(south), lon(east), lat(north)]
+
+
+def write_png(path: Path, bands: np.ndarray) -> None:
+    with rasterio.Env(GDAL_PAM_ENABLED="NO"):
+        with rasterio.open(path, "w", driver="PNG", width=bands.shape[2], height=bands.shape[1], count=4, dtype="uint8") as dst:
+            dst.write(bands)
+
+
+def export_web(ev: Evidence, score: np.ndarray, units: gpd.GeoDataFrame, report: dict, web: Path) -> dict:
+    dept_units = units[units["dept"] == WEB_DEPT]
+    show = features.rasterize(
+        ((g, 1) for g in dept_units.geometry), out_shape=ev.grid.shape, transform=ev.grid.transform, fill=0, dtype="uint8"
+    ).astype(bool)
+    classes, thresholds = class_image(score, ev.on_map, show)
+    images, bounds = to_web_mercator(
+        {"favourability": classes, "evidence": evidence_image(ev, show)}, ev.grid, tuple(dept_units.total_bounds)
+    )
+    web.mkdir(parents=True, exist_ok=True)
+    for name, bands in images.items():
+        write_png(web / f"{name}.png", bands)
+    levels = np.linspace(0, 1, 1001)
+    meta = {
+        "bounds": bounds,
+        "weights": WEIGHTS,
+        "contact_reach_m": CONTACT_REACH_M,
+        "fault_reach_m": FAULT_REACH_M,
+        "classes": [
+            {"top": top, "label": label, "color": list(color), "min_score": t}
+            for (top, label, color), t in zip(WEB_CLASSES, thresholds)
+        ],
+        # score at each 0.1% of map area (Ardèche + Gard), to tell a clicked cell's rank
+        "score_quantiles": [round(float(q), 5) for q in np.quantile(score[ev.on_map], levels)],
+        "test": {
+            "sites_on_trias": report["tests"]["A_on_trias"]["sites"],
+            "within_trias_auc": round(report["post_hoc"]["within_trias_auc"]["model"], 2),
+            "within_trias_auc_ci90": [round(x, 2) for x in report["post_hoc"]["within_trias_auc_model_ci90"]],
+        },
+    }
+    (web / "favourability.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
+    return meta
+
+
+def run(raw: Path, out: Path, web: Path | None = None) -> dict:
     units = load_units(raw)
     faults = pd.concat([build_faults(raw, d) for d in DEPTS], ignore_index=True)
     grid = Grid.around(tuple(units.total_bounds))
@@ -256,6 +362,8 @@ def run(raw: Path, out: Path) -> dict:
     np.savez_compressed(out / "evidence.npz", host=ev.host, contact=ev.contact, faults=ev.faults, score=score,
                         on_map=ev.on_map, transform=np.array([grid.x0, grid.y0, grid.cell]))
     (out / "prospectivity.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    if web is not None:
+        export_web(ev, score, units, report, web)
     return report
 
 
@@ -263,6 +371,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--raw", type=Path, default=ROOT / "data/raw")
     ap.add_argument("--out", type=Path, default=ROOT / "data/derived")
+    ap.add_argument("--web", type=Path, default=ROOT / "web/public/data", help="where the app reads its layers")
     args = ap.parse_args(argv)
-    report = run(args.raw, args.out)
+    report = run(args.raw, args.out, args.web)
     print(json.dumps(report["tests"], indent=2))
