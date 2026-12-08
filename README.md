@@ -125,6 +125,12 @@ Trias". Result: the Trias alone does most of the work. Within the Trias,
 the model ranks the deposits above a random cell (AUC 0.74, 8 sites), a
 modest signal reported with its limits.
 
+One caveat: BRGM's description of the deposit (1977 report, read after the
+first run) puts the ore control on NW-SE faults, which the 1:50 000 map
+barely shows. The fault layer therefore mostly measures distance to the
+large, younger NE-SW faults, so its contribution should not be read as the
+ore-controlling structure.
+
 ## Run locally
 
 ```bash

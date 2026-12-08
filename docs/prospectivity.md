@@ -35,17 +35,18 @@ descriptions, because the notations are ambiguous.
 
 | Layer | Value per cell | Weight | Geological reason |
 |---|---|---|---|
-| Host rock | 1 on Triassic units, else 0 | 0.5 | Largentière's ore lies in Triassic continental sandstones |
+| Host rock | 1 on Triassic units, else 0 | 0.5 | Largentière's ore lies in Triassic beds (Middle–Upper Muschelkalk, BRGM 1977) |
 | Basement–cover contact | 1 − distance / 3 km, floored at 0 | 0.3 | the ore sits at the base of the Trias, just above the crystalline basement |
 | Faults | 1 − distance / 1 km, floored at 0, all directions | 0.2 | fluids are thought to have risen along faults at the edge of the Cévennes basement high |
 
-Fault direction is not weighted: no source we could read supports singling out
-the NE-SW Cévennes direction. The fault weight is kept low, for two reasons.
+Fault direction is not weighted. That was decided before the BRGM report was
+read; the report points to NW-SE faults instead (see Sources), but the map
+barely shows them. The fault weight is kept low, for two reasons.
 Some mapped faults are younger than the ore, and faults tend to be mapped in
 more detail around mines.
 
-Sources (only the first was read in full; the others still need reading before
-this is published):
+Sources. The weights were set from the first two, before the BRGM report was
+read; the report was checked afterwards:
 
 - Henry et al. 2001, *Geophysical Journal International* 145:368,
   doi:10.1046/j.0956-540x.2001.01382.x (abstract): Cévennes-border deposits,
@@ -53,11 +54,21 @@ this is published):
   basin fluids in sedimentary rocks).
 - Aquilina, Boulvais & Mossmann 2011, *Mineralium Deposita* 46:959–979, "Fluid
   migration at the basement/sediment interface along the margin of the Southeast
-  basin (France): implications for Pb–Zn ore formation" (citation checked, text
-  not accessed).
-- Fogliérini 1980, on the stratiform Largentière deposit (26th International
-  Geological Congress, BRGM), and BRGM report RR-41430-FR, volume 2 (not yet
-  read).
+  basin (France): implications for Pb–Zn ore formation" (abstract only).
+- BRGM 1977, report RR-41430-FR, volume 2, "Les gisements de Pb-Zn français"
+  (read after the first run; PDF pages): the Largentière host is Middle–Upper
+  Muschelkalk (p. 144), in three ore bundles. NW-SE faults (Run, Madeleine)
+  strongly control the Triassic deposits and ore (pp. 144–145), while the
+  NE-SW faults (Chassiers, Malet) are mostly post-Bathonian (p. 144). Rich ore
+  sits where structures intersect (p. 144). This contradicts the model's
+  equal weighting of fault directions. But the 1:50 000 map barely shows the
+  NW-SE set: within 5 km of the Largentière sites it has 6 km of NW-SE faults
+  against 59 km NE-SW, and four of the six sites lie 4.7–6 km from the nearest
+  mapped NW-SE fault. A NW-SE weighting would rest on an almost empty layer, so
+  the model was not revised. Read the fault layer as distance to the large,
+  mostly younger NE-SW faults, not to the ore-controlling faults BRGM describes.
+- Not read: Fogliérini, Samama & Rey 1980, *Mémoire du BRGM* 112 (print only).
+- No source gives the 3 km and 1 km reaches: they are assumptions.
 
 ## The test, fixed before the first run
 
