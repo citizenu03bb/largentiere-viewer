@@ -1,6 +1,9 @@
 """Boreholes from BRGM's Banque du sous-sol (BSS), via its public WFS.
 
-`fetch-boreholes` downloads the raw GeoJSON for a bounding box into data/raw/.
+`fetch-boreholes` downloads the raw GeoJSON for a bounding box into
+data/snapshots/, which is committed: BRGM's firewall rejects requests from
+GitHub's runners, so the Pages build works from this snapshot. The file
+carries the date it was retrieved, for the BRGM credit.
 `build_boreholes` keeps holes with a known depth and collar elevation and
 normalises the fields the web app needs.
 
@@ -15,6 +18,7 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,7 +26,7 @@ WFS_URL = "https://geoservices.brgm.fr/geologie"
 WFS_LAYER = "ms:BSS_TOTAL_SANS_LABEL"
 # Largentière district, about 12 km around the town: (min_lat, min_lon, max_lat, max_lon)
 DISTRICT_BBOX = (44.44, 4.14, 44.66, 4.46)
-RAW_NAME = "bss_largentiere.geojson"
+SNAPSHOT = ROOT / "data/snapshots/bss_largentiere.geojson"
 FICHE_URL = "https://ficheinfoterre.brgm.fr/InfoterreFiche/ficheBss.action?id={}"
 
 PURPOSES = {
@@ -112,13 +116,13 @@ def build_boreholes(raw_geojson: Path) -> list[dict]:
 
 def fetch(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Download BSS boreholes for the Largentière district")
-    ap.add_argument("--out", type=Path, default=ROOT / "data/raw" / RAW_NAME)
+    ap.add_argument("--out", type=Path, default=SNAPSHOT)
     args = ap.parse_args(argv)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    data = download_geojson(wfs_url())
-    count = len(json.loads(data)["features"])
-    args.out.write_bytes(data)
-    print(f"{count} boreholes -> {args.out}")
+    collection = json.loads(download_geojson(wfs_url()))
+    collection["retrieved"] = date.today().isoformat()  # GeoJSON allows extra top-level members
+    args.out.write_text(json.dumps(collection, ensure_ascii=False, separators=(",", ":")))
+    print(f"{len(collection['features'])} boreholes -> {args.out}")
 
 
 def download_geojson(url: str, attempts: int = 4, wait_s: float = 15.0) -> bytes:

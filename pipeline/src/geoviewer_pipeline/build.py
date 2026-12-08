@@ -16,7 +16,7 @@ from pathlib import Path
 
 import geopandas as gpd
 
-from .boreholes import RAW_NAME as BOREHOLES_RAW, build_boreholes
+from .boreholes import SNAPSHOT as BOREHOLES_SNAPSHOT, build_boreholes
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_CRS = 2154  # Lambert-93, the CRS of every BD Charm-50 layer
@@ -108,6 +108,11 @@ def file_date(path: Path) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime).date().isoformat()
 
 
+def retrieved_date(geojson: Path) -> str:
+    """Date the BSS snapshot was fetched: its own field, else the file's date."""
+    return json.loads(geojson.read_text()).get("retrieved") or file_date(geojson)
+
+
 def layer_path(raw: Path, dept: str, name: str) -> Path:
     return raw / f"GEO050K_HARM_{dept}" / f"GEO050K_HARM_{dept}_{name}_2154.shp"
 
@@ -178,6 +183,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dept", default="007")
     ap.add_argument("--raw", type=Path, default=ROOT / "data/raw")
+    ap.add_argument("--boreholes", type=Path, default=BOREHOLES_SNAPSHOT, help="BSS GeoJSON from fetch-boreholes")
     ap.add_argument("--out", type=Path, default=ROOT / "web/public/data")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -195,7 +201,7 @@ def main(argv: list[str] | None = None) -> None:
         summary[name] = {"features": len(g), "bytes": size}
         print(f"{name:14s} {len(g):6d} features  {size / 1e6:6.2f} MB")
 
-    boreholes_raw = args.raw / BOREHOLES_RAW
+    boreholes_raw = args.boreholes
     if boreholes_raw.exists():
         holes = build_boreholes(boreholes_raw)
         (args.out / "boreholes.json").write_text(json.dumps(holes, ensure_ascii=False, separators=(",", ":")))
@@ -215,7 +221,7 @@ def main(argv: list[str] | None = None) -> None:
         "source_url": f"https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_{args.dept}.zip",
         "source_updated": file_date(layer_path(args.raw, args.dept, "S_FGEOL")),
         "boreholes_source": "BRGM, Banque du sous-sol (BSS), WFS geoservices.brgm.fr",
-        "boreholes_retrieved": file_date(boreholes_raw) if boreholes_raw.exists() else None,
+        "boreholes_retrieved": retrieved_date(boreholes_raw) if boreholes_raw.exists() else None,
         "licence": LICENCE,
     }
     (args.out / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))

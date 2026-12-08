@@ -50,7 +50,9 @@ app; `uv run pytest` covers the transformations.
    geological map, classified by kind, with substances parsed from their
    attributes.
 4. **Boreholes**: `uv run fetch-boreholes` downloads the BSS layer of
-   BRGM's WFS for the district. A hole is kept when it is public and has a
+   BRGM's WFS for the district into `data/snapshots/`, with the date it was
+   retrieved. The snapshot is committed because BRGM's firewall rejects
+   requests from GitHub's build servers; rerun the command to refresh it. A hole is kept when it is public and has a
    depth and a collar elevation (surveyed if available, otherwise the IGN
    elevation model). Its purpose is classified from the research and use
    fields.
@@ -164,8 +166,8 @@ mkdir -p data/raw && cd data/raw
 curl -O https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_007.zip
 unzip GEO050K_HARM_007.zip -d GEO050K_HARM_007 && cd ../..
 
-# 2. Boreholes from the BRGM WFS, then the web layers into web/public/data/
-cd pipeline && uv run fetch-boreholes && uv run pytest -q && uv run build-layers && cd ..
+# 2. Web layers into web/public/data/ (boreholes from the committed BSS snapshot)
+cd pipeline && uv run pytest -q && uv run build-layers && cd ..   # uv run fetch-boreholes refreshes the snapshot
 
 # 3. Start the app
 cd web && npm install && npm run dev

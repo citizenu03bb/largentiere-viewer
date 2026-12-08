@@ -51,10 +51,11 @@ jobs:
             unzip -q -o GEO050K_HARM_$d.zip -d GEO050K_HARM_$d
           done
 
-      - name: Build layers (boreholes from the BRGM WFS, geology, favourability)
+      # Boreholes come from the committed snapshot in data/snapshots/: BRGM's
+      # firewall rejects requests from GitHub's runners.
+      - name: Build layers (geology, boreholes, favourability)
         working-directory: pipeline
         run: |
-          uv run fetch-boreholes
           uv run build-layers
           uv run prospectivity
 
