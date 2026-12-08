@@ -1,32 +1,84 @@
 # Largentière geology viewer
 
-A web map of the BRGM 1:50 000 geological map of Ardèche (France), centred on
-the Largentière district, a historic lead-zinc-silver deposit. It shows
-geological formations, faults and thrusts, mapped mineralised veins, and the
-mineral occurrences and old mine workings recorded on the map. A 3D view
-drapes the map on the terrain and shows public boreholes as traces down to
-the depth reached.
+A 2D and 3D web map of the Largentière district in Ardèche (France), a
+historic lead-zinc-silver deposit. It combines the BRGM 1:50 000 geological
+map, the mineral occurrences and old workings recorded on it, and the
+public boreholes of BRGM's Banque du sous-sol, drawn underground on the
+terrain.
 
-Status: milestone 2 (3D terrain and boreholes), local only.
+![3D view: geology draped on the terrain, boreholes below a see-through surface](docs/screenshots/3d-boreholes.webp)
 
-## Layout
+| 2D map | 3D terrain |
+|---|---|
+| ![2D geological map around Largentière](docs/screenshots/2d-geology.webp) | ![Geology draped on the terrain in 3D](docs/screenshots/3d-terrain.webp) |
 
-- `pipeline/`: Python (GeoPandas, pyogrio) turning the BRGM shapefiles into
-  web layers. Reprojects Lambert-93 (EPSG:2154) to WGS84, simplifies
-  geometry to about 0.2 mm at map scale (10 m), converts BRGM CMYK fills to
-  RGB, classifies faults (observed or inferred; fault, thrust, strike-slip)
-  and extracts substances from mineral-site attributes. Boreholes come from
-  BRGM's Banque du sous-sol (BSS) WFS: kept when they have a depth and a
-  collar elevation, classified by purpose (metal exploration, water, …).
-- `web/`: React + TypeScript + Vite, deck.gl layers over a MapLibre basemap
-  (IGN Plan IGN v2 with hillshade, open WMTS, no key). The 3D view uses
-  deck.gl's TerrainLayer on open Terrarium elevation tiles, with the map
-  layers draped through the terrain extension.
+## What it shows
+
+- **Geological formations** of the whole department, coloured with the
+  BRGM legend colours; click one for its full legend text.
+- **Faults and thrusts**, observed (solid) or inferred (dashed).
+- **Mapped veins and mineral sites**: stratiform deposits, veins,
+  occurrences, old workings and shafts, with the substances recorded on the
+  map (Pb, Zn, Ag, Ba, F, …).
+- **Boreholes** (347 in the district), coloured by why they were drilled:
+  228 for metals, the others for water, geothermal energy, geotechnics or
+  geological survey. The deepest, Balazuc 1 (1990, 1 730 m), was a deep
+  scientific borehole. Each links to its record on InfoTerre.
+- **3D view**: the map draped on the relief, with adjustable vertical
+  exaggeration and a surface you can make see-through to show the
+  boreholes beneath it. `?view=3d` opens it directly.
+
+## Method
+
+`pipeline/` (Python: GeoPandas, pyogrio) prepares static files for the web
+app; `uv run pytest` covers the transformations.
+
+1. **Geology** (BD Charm-50 shapefiles, Lambert-93): simplified to 10 m
+   (about 0.2 mm at map scale), reprojected to WGS84, written with 5
+   decimal places (about 1 m). BRGM legend colours are CMYK and are
+   converted to RGB. Polygon counts and areas per formation go into the
+   legend file.
+2. **Faults**: classified from their BRGM type as fault, thrust or
+   strike-slip, and as observed or inferred.
+3. **Mineral sites and veins**: the point and line symbols of the
+   geological map, classified by kind, with substances parsed from their
+   attributes.
+4. **Boreholes**: `uv run fetch-boreholes` downloads the BSS layer of
+   BRGM's WFS for the district. A hole is kept when it is public and has a
+   depth and a collar elevation (surveyed if available, otherwise the IGN
+   elevation model). Its purpose is classified from the research and use
+   fields.
+
+`web/` (React, TypeScript, Vite, deck.gl) draws GeoJSON layers over a
+MapLibre basemap in 2D. In 3D it uses a deck.gl `TerrainLayer` on open
+elevation tiles textured with the IGN map; the geology, faults and veins
+are draped on it with the terrain extension, and boreholes are vertical
+paths from collar to depth.
+
+## Limits
+
+- **Boreholes are drawn vertical to the depth reached.** The public BSS
+  layer gives no downhole survey and no rock log, even where a log exists
+  on file, so there is no 3D model of the subsurface here.
+- **Collar elevations** come from the BSS record or, failing that, the IGN
+  model, and may not match the 30 m terrain exactly: some collars sit a
+  little above or below the surface.
+- **The geological map is a compilation at 1:50 000**: contacts are
+  generalised, and BD Charm-50 is harmonised within a department, not
+  across departments.
+- **Mineral sites are the symbols on the geological map**, not a resource
+  inventory.
+- **Data size**: the geology of the whole department is one 8.7 MB GeoJSON
+  file (1.8 MB gzipped), loaded once. Vector tiles (PMTiles) would load
+  only what is on screen; at this size they were not needed.
+- **3D loading** depends on the elevation tile host (AWS, about 0.1–0.4 s a
+  tile): the first 3D view takes about 2 s on a desktop GPU, and new
+  terrain streams in as you move.
 
 ## Run locally
 
 ```bash
-# 1. Data: BRGM BD Charm-50 for Ardèche (department 007), about 33 MB
+# 1. Geology: BRGM BD Charm-50 for Ardèche (department 007), about 33 MB
 mkdir -p data/raw && cd data/raw
 curl -O https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_007.zip
 unzip GEO050K_HARM_007.zip -d GEO050K_HARM_007 && cd ../..
@@ -40,14 +92,12 @@ cd web && npm install && npm run dev
 
 ## Data and licences
 
-- Geology: BRGM, BD Charm-50 (harmonised departmental geological maps at
-  1:50 000). Listed on data.gouv.fr under Licence Ouverte v2.0; check
-  BRGM's own terms before redistributing derived layers.
-- Boreholes: BRGM, Banque du sous-sol (BSS), via geoservices.brgm.fr.
-  The public layer has collar, depth reached and purpose, not downhole
-  surveys or rock logs, so every hole is drawn vertical.
-- Basemap and hillshade: © IGN, Géoplateforme.
-- Terrain: Terrarium elevation tiles (AWS Open Data, originally Mapzen).
+| Data | Source | Terms |
+|---|---|---|
+| Geology, faults, veins, mineral sites | BRGM, BD Charm-50 (department 07), via InfoTerre | Listed on data.gouv.fr under Licence Ouverte; another listing of the same data says "not specified". To confirm with BRGM before republishing the derived layers. |
+| Boreholes | BRGM, Banque du sous-sol (BSS), WFS `geoservices.brgm.fr/geologie` | BRGM's INSPIRE metadata states no conditions on access or use; data.gouv.fr gives no licence. BRGM notes the records may be incomplete or inaccurate. |
+| Basemap and hillshade | © IGN, Géoplateforme (Plan IGN v2, open WMTS) | Licence Ouverte Etalab 2.0 |
+| Terrain | Terrarium elevation tiles, AWS Open Data (Tilezen) | For Europe: produced using Copernicus data and information funded by the European Union, EU-DEM layers. |
 
-The mineral sites are the symbols drawn on the geological map, not a
-resource inventory.
+The derived files in `web/public/data/` are built locally and are not
+committed.

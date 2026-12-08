@@ -57,6 +57,11 @@ const dashes = new PathStyleExtension({ dash: true });
 const onTerrain = new TerrainExtension();
 
 type Mode = '2d' | '3d';
+
+// `?view=3d` opens the 3D view directly, for links and screenshots.
+const INITIAL_MODE: Mode = new URLSearchParams(window.location.search).get('view') === '3d' ? '3d' : '2d';
+const tilt = (mode: Mode) =>
+  mode === '3d' ? { pitch: PITCH_3D, bearing: BEARING_3D, maxPitch: 85 } : { pitch: 0, bearing: 0, maxPitch: 60 };
 type Visible = { geology: boolean; faults: boolean; veins: boolean; sites: boolean; boreholes: boolean };
 type Selection =
   | { type: 'formation'; entry: LegendEntry; sheet: number }
@@ -66,8 +71,8 @@ type Selection =
   | { type: 'borehole'; hole: Borehole };
 
 export default function App() {
-  const [viewState, setViewState] = useState<MapViewState>(LARGENTIERE);
-  const [mode, setMode] = useState<Mode>('2d');
+  const [viewState, setViewState] = useState<MapViewState>({ ...LARGENTIERE, ...tilt(INITIAL_MODE) });
+  const [mode, setMode] = useState<Mode>(INITIAL_MODE);
   const [exaggeration, setExaggeration] = useState(1.5);
   const [surfaceOpacity, setSurfaceOpacity] = useState(0.75);
   const [legend, setLegend] = useState<Map<number, LegendEntry>>(new Map());
@@ -264,7 +269,7 @@ export default function App() {
   const flyTo = (target: MapViewState) =>
     setViewState({
       ...target,
-      ...(is3d ? { pitch: PITCH_3D, bearing: BEARING_3D, maxPitch: 85 } : {}),
+      ...tilt(mode),
       transitionDuration: 1500,
       transitionInterpolator: new FlyToInterpolator(),
     });
@@ -273,9 +278,7 @@ export default function App() {
     setMode(next);
     setViewState({
       ...viewState,
-      maxPitch: next === '3d' ? 85 : 60,
-      pitch: next === '3d' ? PITCH_3D : 0,
-      bearing: next === '3d' ? BEARING_3D : 0,
+      ...tilt(next),
       transitionDuration: 800,
       transitionInterpolator: new FlyToInterpolator(),
     });
@@ -389,7 +392,8 @@ export default function App() {
 
         <footer>
           Data: {meta ? <a href={meta.source_url}>{meta.source}</a> : 'BRGM BD Charm-50'}; boreholes BRGM Banque du sous-sol; basemap and
-          hillshade © IGN; terrain Terrarium tiles (AWS Open Data, Mapzen).
+          hillshade © IGN; terrain Terrarium tiles (AWS Open Data), produced using Copernicus data and information funded by the European
+          Union, EU-DEM layers.
           {meta && <> Built {meta.built}.</>}
         </footer>
       </aside>
