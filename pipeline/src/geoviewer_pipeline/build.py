@@ -20,6 +20,9 @@ from .boreholes import RAW_NAME as BOREHOLES_RAW, build_boreholes
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_CRS = 2154  # Lambert-93, the CRS of every BD Charm-50 layer
+# 5 decimal places of a degree is about 1 m here, well under the simplification
+# tolerance, and makes the gzipped geology about 20% smaller than 6 places.
+COORDINATE_DECIMALS = 5
 SIMPLIFY_M = {"geology": 10.0, "faults": 10.0, "veins": 5.0}  # ~0.2 mm at 1:50 000
 
 MINERAL_SITE_KINDS = {
@@ -151,7 +154,12 @@ def to_web(g: gpd.GeoDataFrame, tolerance: float | None) -> gpd.GeoDataFrame:
 
 def write_geojson(g: gpd.GeoDataFrame, path: Path) -> int:
     path.unlink(missing_ok=True)
-    g.to_file(path, driver="GeoJSON", engine="pyogrio", layer_options={"COORDINATE_PRECISION": 6, "RFC7946": "YES"})
+    g.to_file(
+        path,
+        driver="GeoJSON",
+        engine="pyogrio",
+        layer_options={"COORDINATE_PRECISION": COORDINATE_DECIMALS, "RFC7946": "YES"},
+    )
     return path.stat().st_size
 
 
