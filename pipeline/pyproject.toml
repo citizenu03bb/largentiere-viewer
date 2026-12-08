@@ -1,0 +1,22 @@
+[project]
+name = "geoviewer-pipeline"
+version = "0.1.0"
+description = "Prepare BRGM open geology data as web layers"
+requires-python = ">=3.11"
+dependencies = [
+    "geopandas>=1.0",
+    "pyogrio>=0.10",
+]
+
+[project.scripts]
+build-layers = "geoviewer_pipeline.build:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/geoviewer_pipeline"]

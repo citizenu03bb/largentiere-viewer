@@ -1,0 +1,11 @@
+# Downloaded source data and generated layers (rebuild with the pipeline)
+data/raw/
+web/public/data/
+
+# Tooling
+node_modules/
+web/dist/
+.venv/
+__pycache__/
+.pytest_cache/
+*.tsbuildinfo
