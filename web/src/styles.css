@@ -112,3 +112,23 @@ footer {
   color: #5b6875;
   font-size: 11px;
 }
+
+.buttons.segmented {
+  gap: 0;
+  margin-top: 0;
+}
+.buttons.segmented button {
+  flex: 1;
+  border-radius: 0;
+}
+.buttons.segmented button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.buttons.segmented button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.buttons button.active {
+  background: #2b3a4a;
+  color: #fff;
+  border-color: #2b3a4a;
+}

@@ -15,7 +15,8 @@ from datetime import date
 from pathlib import Path
 
 import geopandas as gpd
-import pandas as pd
+
+from .boreholes import RAW_NAME as BOREHOLES_RAW, build_boreholes
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_CRS = 2154  # Lambert-93, the CRS of every BD Charm-50 layer
@@ -175,6 +176,15 @@ def main(argv: list[str] | None = None) -> None:
         summary[name] = {"features": len(g), "bytes": size}
         print(f"{name:14s} {len(g):6d} features  {size / 1e6:6.2f} MB")
 
+    boreholes_raw = args.raw / BOREHOLES_RAW
+    if boreholes_raw.exists():
+        holes = build_boreholes(boreholes_raw)
+        (args.out / "boreholes.json").write_text(json.dumps(holes, ensure_ascii=False, separators=(",", ":")))
+        summary["boreholes"] = {"features": len(holes)}
+        print(f"boreholes      {len(holes):6d} holes")
+    else:
+        print(f"boreholes      skipped (run fetch-boreholes to create {boreholes_raw})")
+
     (args.out / "legend.json").write_text(json.dumps(legend, ensure_ascii=False, indent=1))
     bounds = layers["geology"].total_bounds.round(5).tolist()
     meta = {
@@ -184,6 +194,7 @@ def main(argv: list[str] | None = None) -> None:
         "layers": summary,
         "source": "BRGM, BD Charm-50 (cartes géologiques départementales harmonisées à 1/50 000)",
         "source_url": f"https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_{args.dept}.zip",
+        "boreholes_source": "BRGM, Banque du sous-sol (BSS), WFS geoservices.brgm.fr",
         "licence": "Licence Ouverte v2.0 per the data.gouv.fr listing; to be confirmed on BRGM's own terms before publishing",
     }
     (args.out / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))

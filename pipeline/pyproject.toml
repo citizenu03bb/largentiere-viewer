@@ -10,6 +10,7 @@ dependencies = [
 
 [project.scripts]
 build-layers = "geoviewer_pipeline.build:main"
+fetch-boreholes = "geoviewer_pipeline.boreholes:fetch"
 
 [dependency-groups]
 dev = ["pytest>=8"]

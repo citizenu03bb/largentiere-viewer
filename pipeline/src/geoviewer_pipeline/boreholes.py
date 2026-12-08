@@ -1,0 +1,122 @@
+"""Boreholes from BRGM's Banque du sous-sol (BSS), via its public WFS.
+
+`fetch-boreholes` downloads the raw GeoJSON for a bounding box into data/raw/.
+`build_boreholes` keeps holes with a known depth and collar elevation and
+normalises the fields the web app needs.
+
+The WFS gives each hole's collar, depth reached and purpose, not its
+downhole rock log, so holes are drawn as straight vertical traces.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+WFS_URL = "https://geoservices.brgm.fr/geologie"
+WFS_LAYER = "ms:BSS_TOTAL_SANS_LABEL"
+# Largentière district, about 12 km around the town: (min_lat, min_lon, max_lat, max_lon)
+DISTRICT_BBOX = (44.44, 4.14, 44.66, 4.46)
+RAW_NAME = "bss_largentiere.geojson"
+FICHE_URL = "https://ficheinfoterre.brgm.fr/InfoterreFiche/ficheBss.action?id={}"
+
+PURPOSES = {
+    "metals": ("PLOMB", "ZINC", "ARGENT", "FER", "MINERAI", "ESPECES-MINERALES", "BARYTINE", "FLUORINE", "CUIVRE", "OR."),
+    "water": ("EAU",),
+    "geothermal": ("GEOTHERMIE",),
+    "geotechnical": ("GEOTECHNIQUE",),
+    "geology": ("GEOLOGIE",),
+}
+
+
+def wfs_url(bbox: tuple[float, float, float, float] = DISTRICT_BBOX) -> str:
+    params = {
+        "SERVICE": "WFS",
+        "VERSION": "2.0.0",
+        "REQUEST": "GetFeature",
+        "TYPENAMES": WFS_LAYER,
+        "BBOX": ",".join(str(v) for v in bbox) + ",urn:ogc:def:crs:EPSG::4326",
+        "OUTPUTFORMAT": "geojson",
+    }
+    return f"{WFS_URL}?{urllib.parse.urlencode(params)}"
+
+
+def _number(value: object) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(str(value).replace(",", "."))
+    except ValueError:
+        return None
+
+
+def purpose(props: dict) -> str:
+    """Classify why a hole was drilled from its research/use fields."""
+    text = " ".join(str(props.get(k) or "") for k in ("recherche", "reconnaissance", "exploitation", "utilisation")).upper()
+    for name, words in PURPOSES.items():
+        if any(w in text for w in words):
+            return name
+    return "other"
+
+
+def substances(props: dict) -> list[str]:
+    text = str(props.get("recherche") or "").upper()
+    labels = {"PLOMB": "Pb", "ZINC": "Zn", "ARGENT": "Ag", "FER": "Fe", "BARYTINE": "Ba", "FLUORINE": "F", "CUIVRE": "Cu"}
+    return [label for word, label in labels.items() if word in text]
+
+
+def normalise(feature: dict) -> dict | None:
+    """Return the web record for one BSS feature, or None if unusable."""
+    p = feature.get("properties") or {}
+    depth = _number(p.get("prof_atteinte"))
+    collar = _number(p.get("zsol"))
+    collar_source = "zsol"
+    if collar is None:
+        collar, collar_source = _number(p.get("z_bdalti")), "bdalti"
+    lon, lat = _number(p.get("longitude")), _number(p.get("latitude"))
+    if depth is None or depth <= 0 or collar is None or lon is None or lat is None:
+        return None
+    if p.get("confidentialite") not in (None, "", "Public"):
+        return None
+    reference = p.get("reference") or ""
+    return {
+        "id": p.get("bss_id") or reference,
+        "reference": reference,
+        "lon": round(lon, 6),
+        "lat": round(lat, 6),
+        "collar_z": collar,
+        "collar_z_source": collar_source,
+        "depth": depth,
+        "nature": p.get("nature") or "",
+        "purpose": purpose(p),
+        "substances": substances(p),
+        "place": (p.get("lieu_dit") or "").strip(),
+        "commune": p.get("nom_commune") or "",
+        "date": p.get("date_realisation") or "",
+        "has_log": p.get("log_geol_valide") == "Present" or p.get("coupe_geologique") == "Presente",
+        "inclined": "INCLINE" in (p.get("nature") or ""),
+        "fiche": FICHE_URL.format(urllib.parse.quote(reference, safe="/")) if reference else "",
+    }
+
+
+def build_boreholes(raw_geojson: Path) -> list[dict]:
+    features = json.loads(raw_geojson.read_text())["features"]
+    records = [r for r in (normalise(f) for f in features) if r]
+    return sorted(records, key=lambda r: r["id"])
+
+
+def fetch(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Download BSS boreholes for the Largentière district")
+    ap.add_argument("--out", type=Path, default=ROOT / "data/raw" / RAW_NAME)
+    args = ap.parse_args(argv)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    url = wfs_url()
+    with urllib.request.urlopen(url, timeout=180) as resp:  # noqa: S310 (fixed https URL)
+        data = resp.read()
+    count = len(json.loads(data)["features"])
+    args.out.write_bytes(data)
+    print(f"{count} boreholes -> {args.out}")

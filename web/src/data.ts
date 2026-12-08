@@ -34,11 +34,41 @@ export const DATA_URL = {
   faults: '/data/faults.geojson',
   sites: '/data/mineral_sites.geojson',
   veins: '/data/veins.geojson',
+  boreholes: '/data/boreholes.json',
   legend: '/data/legend.json',
   metadata: '/data/metadata.json',
 } as const;
 
 export type RGBA = [number, number, number, number];
+
+export type BoreholePurpose = 'metals' | 'water' | 'geothermal' | 'geotechnical' | 'geology' | 'other';
+export type Borehole = {
+  id: string;
+  reference: string;
+  lon: number;
+  lat: number;
+  collar_z: number;
+  collar_z_source: 'zsol' | 'bdalti';
+  depth: number;
+  nature: string;
+  purpose: BoreholePurpose;
+  substances: string[];
+  place: string;
+  commune: string;
+  date: string;
+  has_log: boolean;
+  inclined: boolean;
+  fiche: string;
+};
+
+export const BOREHOLE_STYLE: Record<BoreholePurpose, { label: string; color: RGBA }> = {
+  metals: { label: 'Metal exploration (Pb-Zn-Ag…)', color: [214, 39, 40, 255] },
+  water: { label: 'Water', color: [31, 119, 180, 255] },
+  geothermal: { label: 'Geothermal', color: [227, 119, 194, 255] },
+  geotechnical: { label: 'Geotechnical', color: [127, 127, 127, 255] },
+  geology: { label: 'Geological survey', color: [44, 160, 44, 255] },
+  other: { label: 'Other or unknown', color: [140, 86, 75, 255] },
+};
 
 export const SITE_STYLE: Record<SiteKind, { label: string; color: RGBA }> = {
   stratiform: { label: 'Stratiform deposit', color: [214, 39, 40, 255] },

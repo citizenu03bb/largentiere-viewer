@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import DeckGL from '@deck.gl/react';
-import { FlyToInterpolator, type MapViewState, type PickingInfo } from '@deck.gl/core';
-import { GeoJsonLayer } from '@deck.gl/layers';
-import { PathStyleExtension, type PathStyleExtensionProps } from '@deck.gl/extensions';
+import { FlyToInterpolator, type Layer, type MapViewState, type PickingInfo } from '@deck.gl/core';
+import { GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
+import { TerrainLayer } from '@deck.gl/geo-layers';
+import { PathStyleExtension, _TerrainExtension as TerrainExtension, type PathStyleExtensionProps } from '@deck.gl/extensions';
 import { Map as BaseMap } from 'react-map-gl/maplibre';
 import type { StyleSpecification } from 'maplibre-gl';
 import {
+  BOREHOLE_STYLE,
   DATA_URL,
   SITE_STYLE,
   hexToRgba,
+  type Borehole,
   type FaultFeature,
   type GeologyFeature,
   type LegendEntry,
@@ -19,15 +22,20 @@ import {
 
 const LARGENTIERE: MapViewState = { longitude: 4.2939, latitude: 44.542, zoom: 12, pitch: 0, bearing: 0 };
 const ARDECHE: MapViewState = { longitude: 4.37, latitude: 44.8, zoom: 8.6, pitch: 0, bearing: 0 };
+const PITCH_3D = 60;
+const BEARING_3D = -25;
 const LABEL_MIN_ZOOM = 11;
+const ID_3D = '-3d';
+const baseId = (id: string) => id.replace(ID_3D, '');
 
 // IGN Géoplateforme open WMTS: Plan IGN v2 plus hillshade, no API key.
 const ign = (layer: string, style = 'normal') =>
   `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=${style}&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
+const PLAN_IGN = ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2');
 const BASEMAP: StyleSpecification = {
   version: 8,
   sources: {
-    plan: { type: 'raster', tiles: [ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2')], tileSize: 256, maxzoom: 19, attribution: '© IGN' },
+    plan: { type: 'raster', tiles: [PLAN_IGN], tileSize: 256, maxzoom: 19, attribution: '© IGN' },
     relief: { type: 'raster', tiles: [ign('ELEVATION.ELEVATIONGRIDCOVERAGE.SHADOW', 'estompage_grayscale')], tileSize: 256, maxzoom: 15 },
   },
   layers: [
@@ -36,18 +44,36 @@ const BASEMAP: StyleSpecification = {
   ],
 };
 
-type Visible = { geology: boolean; faults: boolean; veins: boolean; sites: boolean };
+// Open terrain tiles (Terrarium encoding, AWS Open Data), about 30 m resolution in France.
+const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const terrariumDecoder = (exaggeration: number) => ({
+  rScaler: 256 * exaggeration,
+  gScaler: exaggeration,
+  bScaler: exaggeration / 256,
+  offset: -32768 * exaggeration,
+});
+
+const dashes = new PathStyleExtension({ dash: true });
+const onTerrain = new TerrainExtension();
+
+type Mode = '2d' | '3d';
+type Visible = { geology: boolean; faults: boolean; veins: boolean; sites: boolean; boreholes: boolean };
 type Selection =
   | { type: 'formation'; entry: LegendEntry; sheet: number }
   | { type: 'site'; site: SiteFeature['properties'] }
   | { type: 'fault'; fault: FaultFeature['properties'] }
-  | { type: 'vein'; vein: VeinFeature['properties'] };
+  | { type: 'vein'; vein: VeinFeature['properties'] }
+  | { type: 'borehole'; hole: Borehole };
 
 export default function App() {
   const [viewState, setViewState] = useState<MapViewState>(LARGENTIERE);
+  const [mode, setMode] = useState<Mode>('2d');
+  const [exaggeration, setExaggeration] = useState(1.5);
+  const [surfaceOpacity, setSurfaceOpacity] = useState(0.75);
   const [legend, setLegend] = useState<Map<number, LegendEntry>>(new Map());
   const [meta, setMeta] = useState<Metadata | null>(null);
-  const [visible, setVisible] = useState<Visible>({ geology: true, faults: true, veins: true, sites: true });
+  const [boreholes, setBoreholes] = useState<Borehole[]>([]);
+  const [visible, setVisible] = useState<Visible>({ geology: true, faults: true, veins: true, sites: true, boreholes: true });
   const [opacity, setOpacity] = useState(0.7);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,14 +85,62 @@ export default function App() {
     fetch(DATA_URL.metadata)
       .then((r) => r.json() as Promise<Metadata>)
       .then(setMeta);
+    fetch(DATA_URL.boreholes)
+      .then((r) => (r.ok ? (r.json() as Promise<Borehole[]>) : []))
+      .then(setBoreholes)
+      .catch(() => setBoreholes([]));
   }, []);
 
+  const is3d = mode === '3d';
   const showLabels = viewState.zoom >= LABEL_MIN_ZOOM;
 
-  const layers = useMemo(
-    () => [
+  const layers = useMemo(() => {
+    // In 3D the map layers are draped on the terrain; points float at ground level.
+    const drape = is3d ? { extensions: [onTerrain], terrainDrawMode: 'drape' as const } : {};
+    const offset = is3d ? { extensions: [onTerrain], terrainDrawMode: 'offset' as const } : {};
+    const z = (metres: number) => metres * exaggeration;
+    // Terrain shaders are compiled when a layer is created, so 3D uses fresh layer ids.
+    const id = (base: string) => (is3d ? `${base}${ID_3D}` : base);
+
+    const traces = new PathLayer<Borehole>({
+      id: 'boreholes-traces',
+      data: boreholes,
+      visible: is3d && visible.boreholes,
+      getPath: (b) => [
+        [b.lon, b.lat, z(b.collar_z)],
+        [b.lon, b.lat, z(b.collar_z - b.depth)],
+      ],
+      getColor: (b) => BOREHOLE_STYLE[b.purpose].color,
+      getWidth: 3,
+      widthUnits: 'pixels',
+      billboard: true,
+      capRounded: true,
+      pickable: true,
+      autoHighlight: true,
+      highlightColor: [255, 230, 0, 255],
+      updateTriggers: { getPath: exaggeration },
+    });
+    const collars = new ScatterplotLayer<Borehole>({
+      id: 'boreholes-collars',
+      data: boreholes,
+      visible: visible.boreholes,
+      getPosition: (b) => (is3d ? [b.lon, b.lat, z(b.collar_z)] : [b.lon, b.lat]),
+      getFillColor: (b) => BOREHOLE_STYLE[b.purpose].color,
+      getLineColor: [255, 255, 255, 255],
+      stroked: true,
+      lineWidthMinPixels: 1,
+      getRadius: is3d ? 3 : 4,
+      radiusUnits: 'pixels',
+      billboard: true,
+      pickable: true,
+      autoHighlight: true,
+      highlightColor: [255, 230, 0, 255],
+      updateTriggers: { getPosition: [is3d, exaggeration] },
+    });
+
+    const mapLayers: Layer[] = [
       new GeoJsonLayer<GeologyFeature['properties']>({
-        id: 'geology',
+        id: id('geology'),
         data: DATA_URL.geology,
         visible: visible.geology,
         opacity,
@@ -76,13 +150,14 @@ export default function App() {
         getLineColor: [60, 60, 60, 90],
         lineWidthMinPixels: 0.4,
         pickable: true,
-        autoHighlight: true,
+        autoHighlight: !is3d,
         highlightColor: [255, 255, 255, 90],
         onDataLoad: () => setLoading(false),
         updateTriggers: { getFillColor: legend },
+        ...drape,
       }),
       new GeoJsonLayer<FaultFeature['properties'], PathStyleExtensionProps<FaultFeature>>({
-        id: 'faults',
+        id: id('faults'),
         data: DATA_URL.faults,
         visible: visible.faults,
         stroked: true,
@@ -91,25 +166,28 @@ export default function App() {
         lineWidthUnits: 'pixels',
         getDashArray: (f) => (f.properties.certainty === 'inferred' ? [5, 4] : [0, 0]),
         dashJustified: true,
-        extensions: [new PathStyleExtension({ dash: true })],
         pickable: true,
+        ...drape,
+        extensions: is3d ? [dashes, onTerrain] : [dashes],
       }),
       new GeoJsonLayer<VeinFeature['properties']>({
-        id: 'veins',
+        id: id('veins'),
         data: DATA_URL.veins,
         visible: visible.veins,
         getLineColor: [255, 127, 14, 255],
         getLineWidth: 3,
         lineWidthUnits: 'pixels',
         pickable: true,
+        ...drape,
       }),
       new GeoJsonLayer<SiteFeature['properties']>({
-        id: 'sites',
+        id: id('sites'),
         data: DATA_URL.sites,
         visible: visible.sites,
         pointType: showLabels ? 'circle+text' : 'circle',
         getPointRadius: 6,
         pointRadiusUnits: 'pixels',
+        pointBillboard: true,
         getFillColor: (f) => SITE_STYLE[f.properties.kind].color,
         getLineColor: [255, 255, 255, 255],
         lineWidthMinPixels: 1.5,
@@ -121,15 +199,33 @@ export default function App() {
         textOutlineColor: [255, 255, 255, 255],
         textFontSettings: { sdf: true },
         pickable: true,
+        ...offset,
       }),
-    ],
-    [visible, opacity, legend, showLabels],
-  );
+    ];
+
+    if (!is3d) return [...mapLayers, collars];
+
+    const terrain = new TerrainLayer({
+      id: 'terrain',
+      elevationData: TERRARIUM,
+      elevationDecoder: terrariumDecoder(exaggeration),
+      texture: PLAN_IGN,
+      minZoom: 0,
+      maxZoom: 14,
+      strategy: 'no-overlap',
+      operation: 'terrain+draw',
+      opacity: surfaceOpacity,
+    });
+    // Underground traces are drawn before the terrain, so a see-through surface shows them.
+    return [traces, terrain, ...mapLayers, collars];
+  }, [is3d, exaggeration, surfaceOpacity, boreholes, visible, opacity, legend, showLabels]);
 
   const onClick = (info: PickingInfo) => {
-    const props = (info.object as { properties?: Record<string, unknown> } | undefined)?.properties;
-    if (!props || !info.layer) return setSelection(null);
-    switch (info.layer.id) {
+    if (!info.layer || !info.object) return setSelection(null);
+    if (info.layer.id.startsWith('boreholes')) return setSelection({ type: 'borehole', hole: info.object as Borehole });
+    const props = (info.object as { properties?: Record<string, unknown> }).properties;
+    if (!props) return setSelection(null);
+    switch (baseId(info.layer.id)) {
       case 'geology': {
         const p = props as GeologyFeature['properties'];
         const entry = legend.get(p.legend_code);
@@ -145,13 +241,18 @@ export default function App() {
   };
 
   const getTooltip = ({ object, layer }: PickingInfo) => {
-    const props = (object as { properties?: Record<string, unknown> } | undefined)?.properties;
-    if (!props || !layer) return null;
-    if (layer.id === 'geology') {
+    if (!object || !layer) return null;
+    if (layer.id.startsWith('boreholes')) {
+      const b = object as Borehole;
+      return `${b.reference} · ${Math.round(b.depth)} m · ${BOREHOLE_STYLE[b.purpose].label}`;
+    }
+    const props = (object as { properties?: Record<string, unknown> }).properties;
+    if (!props) return null;
+    if (baseId(layer.id) === 'geology') {
       const e = legend.get((props as GeologyFeature['properties']).legend_code);
       return e ? `${e.notation ?? ''} — ${e.description.slice(0, 90)}${e.description.length > 90 ? '…' : ''}` : null;
     }
-    if (layer.id === 'sites') {
+    if (baseId(layer.id) === 'sites') {
       const s = props as SiteFeature['properties'];
       return `${SITE_STYLE[s.kind].label}${s.substances ? ` (${s.substances})` : ''}`;
     }
@@ -159,7 +260,26 @@ export default function App() {
   };
 
   const flyTo = (target: MapViewState) =>
-    setViewState({ ...target, transitionDuration: 1500, transitionInterpolator: new FlyToInterpolator() });
+    setViewState({
+      ...target,
+      ...(is3d ? { pitch: PITCH_3D, bearing: BEARING_3D, maxPitch: 85 } : {}),
+      transitionDuration: 1500,
+      transitionInterpolator: new FlyToInterpolator(),
+    });
+
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setViewState({
+      ...viewState,
+      maxPitch: next === '3d' ? 85 : 60,
+      pitch: next === '3d' ? PITCH_3D : 0,
+      bearing: next === '3d' ? BEARING_3D : 0,
+      transitionDuration: 800,
+      transitionInterpolator: new FlyToInterpolator(),
+    });
+  };
+
+  const metalHoles = boreholes.filter((b) => b.purpose === 'metals').length;
 
   return (
     <div className="app">
@@ -167,17 +287,47 @@ export default function App() {
         viewState={viewState}
         onViewStateChange={({ viewState: v }) => setViewState(v as MapViewState)}
         controller
+        pickingRadius={5}
         layers={layers}
         onClick={onClick}
         getTooltip={getTooltip}
       >
-        <BaseMap mapStyle={BASEMAP} />
+        {!is3d && <BaseMap mapStyle={BASEMAP} />}
       </DeckGL>
 
       <aside className="panel">
         <h1>Largentière district</h1>
-        <p className="subtitle">BRGM 1:50 000 geology of Ardèche, with mapped mineral occurrences</p>
+        <p className="subtitle">BRGM 1:50 000 geology of Ardèche, with mapped mineral occurrences and boreholes</p>
         {loading && <p className="loading">Loading geology…</p>}
+
+        <section>
+          <h2>View</h2>
+          <div className="buttons segmented">
+            <button className={is3d ? '' : 'active'} onClick={() => switchMode('2d')}>
+              2D map
+            </button>
+            <button className={is3d ? 'active' : ''} onClick={() => switchMode('3d')}>
+              3D terrain
+            </button>
+          </div>
+          {is3d && (
+            <>
+              <label className="slider">
+                Vertical exaggeration ×{exaggeration.toFixed(1)}
+                <input type="range" min={1} max={4} step={0.5} value={exaggeration} onChange={(e) => setExaggeration(Number(e.target.value))} />
+              </label>
+              <label className="slider">
+                Surface opacity (lower it to see boreholes underground)
+                <input type="range" min={0.1} max={1} step={0.05} value={surfaceOpacity} onChange={(e) => setSurfaceOpacity(Number(e.target.value))} />
+              </label>
+              <p className="hint">Drag to pan; right-drag or Ctrl-drag to rotate and tilt.</p>
+            </>
+          )}
+          <div className="buttons">
+            <button onClick={() => flyTo(LARGENTIERE)}>Largentière</button>
+            <button onClick={() => flyTo(ARDECHE)}>All Ardèche</button>
+          </div>
+        </section>
 
         <section>
           <h2>Layers</h2>
@@ -187,6 +337,7 @@ export default function App() {
               ['faults', 'Faults and thrusts'],
               ['veins', 'Mapped veins'],
               ['sites', 'Mineral sites and old mines'],
+              ['boreholes', `Boreholes (${boreholes.length})`],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="toggle">
@@ -198,10 +349,6 @@ export default function App() {
             Geology opacity
             <input type="range" min={0} max={1} step={0.05} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} />
           </label>
-          <div className="buttons">
-            <button onClick={() => flyTo(LARGENTIERE)}>Largentière</button>
-            <button onClick={() => flyTo(ARDECHE)}>All Ardèche</button>
-          </div>
         </section>
 
         <section>
@@ -222,8 +369,25 @@ export default function App() {
           <p className="hint">Substance labels appear from zoom {LABEL_MIN_ZOOM}. Dashed faults are inferred; red lines are thrusts.</p>
         </section>
 
+        <section>
+          <h2>Boreholes by purpose</h2>
+          <ul className="keys">
+            {Object.entries(BOREHOLE_STYLE).map(([purpose, s]) => (
+              <li key={purpose}>
+                <span className="dot" style={{ background: `rgb(${s.color.slice(0, 3).join(',')})` }} />
+                {s.label}
+              </li>
+            ))}
+          </ul>
+          <p className="hint">
+            {boreholes.length} holes with a recorded depth, {metalHoles} drilled for metals. Traces are drawn vertical to the depth reached:
+            the public data has no downhole survey or rock log.
+          </p>
+        </section>
+
         <footer>
-          Data: {meta ? <a href={meta.source_url}>{meta.source}</a> : 'BRGM BD Charm-50'}; basemap and hillshade © IGN.
+          Data: {meta ? <a href={meta.source_url}>{meta.source}</a> : 'BRGM BD Charm-50'}; boreholes BRGM Banque du sous-sol; basemap and
+          hillshade © IGN; terrain Terrarium tiles (AWS Open Data, Mapzen).
           {meta && <> Built {meta.built}.</>}
         </footer>
       </aside>
@@ -232,7 +396,7 @@ export default function App() {
 }
 
 function SelectionPanel({ selection }: { selection: Selection | null }) {
-  if (!selection) return <p className="hint">Click a formation, fault, vein or site.</p>;
+  if (!selection) return <p className="hint">Click a formation, fault, vein, site or borehole.</p>;
   switch (selection.type) {
     case 'formation': {
       const e = selection.entry;
@@ -265,5 +429,35 @@ function SelectionPanel({ selection }: { selection: Selection | null }) {
       return <p>{selection.fault.description}</p>;
     case 'vein':
       return <p>{selection.vein.description}</p>;
+    case 'borehole': {
+      const b = selection.hole;
+      return (
+        <div>
+          <p>
+            <strong>{b.reference}</strong> · {b.nature.toLowerCase()}
+          </p>
+          <p>
+            {BOREHOLE_STYLE[b.purpose].label}
+            {b.substances.length > 0 && ` (${b.substances.join(', ')})`}
+          </p>
+          <p>
+            Depth reached {Math.round(b.depth)} m from a collar at {Math.round(b.collar_z)} m
+            {b.collar_z_source === 'bdalti' && ' (elevation from the IGN model, not surveyed)'}.
+          </p>
+          <p className="hint">
+            {[b.place, b.commune, b.date].filter(Boolean).join(' · ')}
+            {b.has_log && ' · geological log on file'}
+            {b.inclined && ' · inclined hole, drawn vertical'}
+          </p>
+          {b.fiche && (
+            <p>
+              <a href={b.fiche} target="_blank" rel="noreferrer">
+                InfoTerre record
+              </a>
+            </p>
+          )}
+        </div>
+      );
+    }
   }
 }

@@ -12,7 +12,9 @@
   "dependencies": {
     "@deck.gl/core": "^9.4.2",
     "@deck.gl/extensions": "^9.4.2",
+    "@deck.gl/geo-layers": "^9.4.2",
     "@deck.gl/layers": "^9.4.2",
+    "@deck.gl/mesh-layers": "^9.4.2",
     "@deck.gl/react": "^9.4.2",
     "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",
