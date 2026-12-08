@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -114,9 +115,25 @@ def fetch(argv: list[str] | None = None) -> None:
     ap.add_argument("--out", type=Path, default=ROOT / "data/raw" / RAW_NAME)
     args = ap.parse_args(argv)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    url = wfs_url()
-    with urllib.request.urlopen(url, timeout=180) as resp:  # noqa: S310 (fixed https URL)
-        data = resp.read()
+    data = download_geojson(wfs_url())
     count = len(json.loads(data)["features"])
     args.out.write_bytes(data)
     print(f"{count} boreholes -> {args.out}")
+
+
+def download_geojson(url: str, attempts: int = 4, wait_s: float = 15.0) -> bytes:
+    """GET a GeoJSON document, retrying when BRGM's service answers with anything else."""
+    problem = ""
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=180) as resp:  # noqa: S310 (fixed https URL)
+                data, status, ctype = resp.read(), resp.status, resp.headers.get("content-type", "")
+            if data.lstrip().startswith(b"{"):
+                return data
+            problem = f"HTTP {status}, {ctype or 'no content type'}, {len(data)} bytes: {data[:200]!r}"
+        except OSError as exc:  # URLError, HTTPError and timeouts
+            problem = repr(exc)
+        print(f"attempt {attempt}/{attempts}: not GeoJSON ({problem})")
+        if attempt < attempts:
+            time.sleep(wait_s * attempt)
+    raise SystemExit(f"BRGM WFS gave no GeoJSON after {attempts} attempts: {problem}")

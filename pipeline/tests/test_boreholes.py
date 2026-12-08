@@ -57,3 +57,18 @@ def test_wfs_url_has_bbox_and_geojson():
     url = wfs_url((44.4, 4.1, 44.7, 4.5))
     assert "OUTPUTFORMAT=geojson" in url
     assert "BBOX=44.4%2C4.1%2C44.7%2C4.5%2Curn" in url
+
+
+def test_download_geojson_retries_then_reports_what_came_back(tmp_path):
+    import pytest
+
+    from geoviewer_pipeline.boreholes import download_geojson
+
+    good = tmp_path / "ok.geojson"
+    good.write_text('{"type": "FeatureCollection", "features": []}')
+    assert download_geojson(good.as_uri(), attempts=1, wait_s=0).startswith(b"{")
+
+    bad = tmp_path / "error.html"
+    bad.write_text("<html>Service unavailable</html>")
+    with pytest.raises(SystemExit, match="after 2 attempts.*Service unavailable"):
+        download_geojson(bad.as_uri(), attempts=2, wait_s=0)
