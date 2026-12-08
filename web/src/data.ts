@@ -15,6 +15,8 @@ export type Metadata = {
   bounds_wgs84: [number, number, number, number];
   source: string;
   source_url: string;
+  source_updated?: string;
+  boreholes_retrieved?: string | null;
   licence: string;
 };
 

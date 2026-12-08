@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import geopandas as gpd
@@ -95,6 +95,17 @@ def fault_kind(descr: str) -> str | None:
 def fault_certainty(descr: str) -> str:
     d = descr.lower()
     return "inferred" if any(w in d for w in ("supposé", "masqué", "hypothétique")) else "observed"
+
+
+# BRGM's INSPIRE metadata for both BD Charm-50 and the BSS: open data, no
+# conditions on access or use. InfoTerre's terms put its data under Licence
+# Ouverte 2.0, which asks for the source and the date of last update.
+LICENCE = "Licence Ouverte 2.0 (Etalab); © BRGM"
+
+
+def file_date(path: Path) -> str:
+    """Date of a source file as delivered (unzip keeps BRGM's timestamps)."""
+    return datetime.fromtimestamp(path.stat().st_mtime).date().isoformat()
 
 
 def layer_path(raw: Path, dept: str, name: str) -> Path:
@@ -202,8 +213,10 @@ def main(argv: list[str] | None = None) -> None:
         "layers": summary,
         "source": "BRGM, BD Charm-50 (cartes géologiques départementales harmonisées à 1/50 000)",
         "source_url": f"https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_{args.dept}.zip",
+        "source_updated": file_date(layer_path(args.raw, args.dept, "S_FGEOL")),
         "boreholes_source": "BRGM, Banque du sous-sol (BSS), WFS geoservices.brgm.fr",
-        "licence": "Licence Ouverte v2.0 per the data.gouv.fr listing; to be confirmed on BRGM's own terms before publishing",
+        "boreholes_retrieved": file_date(boreholes_raw) if boreholes_raw.exists() else None,
+        "licence": LICENCE,
     }
     (args.out / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     print(f"legend entries {len(legend)}; bounds {bounds}")

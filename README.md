@@ -173,10 +173,16 @@ cd pipeline && uv run prospectivity   # writes data/derived/ and the layer into 
 
 | Data | Source | Terms |
 |---|---|---|
-| Geology, faults, veins, mineral sites | BRGM, BD Charm-50 (department 07), via InfoTerre | Listed on data.gouv.fr under Licence Ouverte; another listing of the same data says "not specified". To confirm with BRGM before republishing the derived layers. |
-| Boreholes | BRGM, Banque du sous-sol (BSS), WFS `geoservices.brgm.fr/geologie` | BRGM's INSPIRE metadata states no conditions on access or use; data.gouv.fr gives no licence. BRGM notes the records may be incomplete or inaccurate. |
+| Geology, faults, veins, mineral sites | BRGM, BD Charm-50, Ardèche (department 07; the favourability layer also uses Gard, 030), via InfoTerre; shapefiles dated 2019-10-22 | Open data. BRGM's INSPIRE metadata (record of 2025-12-03): "no conditions apply to access and use". InfoTerre's terms of use place its data under Licence Ouverte 2.0: credit BRGM and the date of last update. |
+| Boreholes | BRGM, Banque du sous-sol (BSS), WFS `geoservices.brgm.fr/geologie` | Same INSPIRE statement: no conditions on access or use; reused under Licence Ouverte 2.0 with the same credit. BRGM notes the records may be incomplete or inaccurate. |
 | Basemap and hillshade | © IGN, Géoplateforme (Plan IGN v2, open WMTS) | Licence Ouverte Etalab 2.0 |
 | Terrain | Terrarium elevation tiles, AWS Open Data (Tilezen) | For Europe: produced using Copernicus data and information funded by the European Union, EU-DEM layers. |
 
 The derived files in `web/public/data/` are built locally and are not
-committed.
+committed. The app credits BRGM with the version date of the map and the date
+the boreholes were retrieved. The PDF in BRGM's download (*Descriptif des cartes
+géologiques*, © BRGM 2004) is not redistributed.
+
+Two data.gouv.fr listings give these datasets as Licence Ouverte, but they were
+posted by a private user, not by BRGM; BRGM's own listing of the BSS gives no
+licence. The terms above rest on BRGM's metadata and InfoTerre's terms instead.
