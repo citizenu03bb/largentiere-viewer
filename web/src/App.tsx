@@ -6,6 +6,8 @@ import { TerrainLayer } from '@deck.gl/geo-layers';
 import { PathStyleExtension, _TerrainExtension as TerrainExtension, type PathStyleExtensionProps } from '@deck.gl/extensions';
 import { Map as BaseMap } from 'react-map-gl/maplibre';
 import type { StyleSpecification } from 'maplibre-gl';
+// Bundle the terrain mesh worker instead of letting loaders.gl fetch it from a CDN.
+import terrainWorkerUrl from '@loaders.gl/terrain/terrain-worker.js?url';
 import {
   BOREHOLE_STYLE,
   DATA_URL,
@@ -25,8 +27,6 @@ const ARDECHE: MapViewState = { longitude: 4.37, latitude: 44.8, zoom: 8.6, pitc
 const PITCH_3D = 60;
 const BEARING_3D = -25;
 const LABEL_MIN_ZOOM = 11;
-const ID_3D = '-3d';
-const baseId = (id: string) => id.replace(ID_3D, '');
 
 // IGN Géoplateforme open WMTS: Plan IGN v2 plus hillshade, no API key.
 const ign = (layer: string, style = 'normal') =>
@@ -95,12 +95,12 @@ export default function App() {
   const showLabels = viewState.zoom >= LABEL_MIN_ZOOM;
 
   const layers = useMemo(() => {
+    // The terrain extension stays attached in both modes: without a terrain layer it
+    // draws normally, and switching modes does not rebuild the 10 000+ geology polygons.
     // In 3D the map layers are draped on the terrain; points float at ground level.
-    const drape = is3d ? { extensions: [onTerrain], terrainDrawMode: 'drape' as const } : {};
-    const offset = is3d ? { extensions: [onTerrain], terrainDrawMode: 'offset' as const } : {};
+    const drape = { extensions: [onTerrain], terrainDrawMode: 'drape' as const };
+    const offset = { extensions: [onTerrain], terrainDrawMode: 'offset' as const };
     const z = (metres: number) => metres * exaggeration;
-    // Terrain shaders are compiled when a layer is created, so 3D uses fresh layer ids.
-    const id = (base: string) => (is3d ? `${base}${ID_3D}` : base);
 
     const traces = new PathLayer<Borehole>({
       id: 'boreholes-traces',
@@ -140,7 +140,7 @@ export default function App() {
 
     const mapLayers: Layer[] = [
       new GeoJsonLayer<GeologyFeature['properties']>({
-        id: id('geology'),
+        id: 'geology',
         data: DATA_URL.geology,
         visible: visible.geology,
         opacity,
@@ -157,7 +157,7 @@ export default function App() {
         ...drape,
       }),
       new GeoJsonLayer<FaultFeature['properties'], PathStyleExtensionProps<FaultFeature>>({
-        id: id('faults'),
+        id: 'faults',
         data: DATA_URL.faults,
         visible: visible.faults,
         stroked: true,
@@ -168,10 +168,10 @@ export default function App() {
         dashJustified: true,
         pickable: true,
         ...drape,
-        extensions: is3d ? [dashes, onTerrain] : [dashes],
+        extensions: [dashes, onTerrain],
       }),
       new GeoJsonLayer<VeinFeature['properties']>({
-        id: id('veins'),
+        id: 'veins',
         data: DATA_URL.veins,
         visible: visible.veins,
         getLineColor: [255, 127, 14, 255],
@@ -181,7 +181,7 @@ export default function App() {
         ...drape,
       }),
       new GeoJsonLayer<SiteFeature['properties']>({
-        id: id('sites'),
+        id: 'sites',
         data: DATA_URL.sites,
         visible: visible.sites,
         pointType: showLabels ? 'circle+text' : 'circle',
@@ -211,9 +211,11 @@ export default function App() {
       elevationDecoder: terrariumDecoder(exaggeration),
       texture: PLAN_IGN,
       minZoom: 0,
-      maxZoom: 14,
-      strategy: 'no-overlap',
+      // The source is about 30 m; zoom 13 tiles (about 15 m a pixel) are enough
+      // and need a quarter of the requests of zoom 14 near the camera.
+      maxZoom: 13,
       operation: 'terrain+draw',
+      loadOptions: { terrain: { workerUrl: terrainWorkerUrl } },
       opacity: surfaceOpacity,
     });
     // Underground traces are drawn before the terrain, so a see-through surface shows them.
@@ -225,7 +227,7 @@ export default function App() {
     if (info.layer.id.startsWith('boreholes')) return setSelection({ type: 'borehole', hole: info.object as Borehole });
     const props = (info.object as { properties?: Record<string, unknown> }).properties;
     if (!props) return setSelection(null);
-    switch (baseId(info.layer.id)) {
+    switch (info.layer.id) {
       case 'geology': {
         const p = props as GeologyFeature['properties'];
         const entry = legend.get(p.legend_code);
@@ -248,11 +250,11 @@ export default function App() {
     }
     const props = (object as { properties?: Record<string, unknown> }).properties;
     if (!props) return null;
-    if (baseId(layer.id) === 'geology') {
+    if (layer.id === 'geology') {
       const e = legend.get((props as GeologyFeature['properties']).legend_code);
       return e ? `${e.notation ?? ''} — ${e.description.slice(0, 90)}${e.description.length > 90 ? '…' : ''}` : null;
     }
-    if (baseId(layer.id) === 'sites') {
+    if (layer.id === 'sites') {
       const s = props as SiteFeature['properties'];
       return `${SITE_STYLE[s.kind].label}${s.substances ? ` (${s.substances})` : ''}`;
     }
