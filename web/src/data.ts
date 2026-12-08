@@ -31,14 +31,17 @@ export type FaultFeature = Feature<Geometry, FaultProps>;
 export type SiteFeature = Feature<Geometry, SiteProps>;
 export type VeinFeature = Feature<Geometry, VeinProps>;
 
+// Data sits under the app's base path ('/' in dev, '/largentiere-viewer/' on GitHub Pages).
+const DATA = `${import.meta.env.BASE_URL}data`;
+
 export const DATA_URL = {
-  geology: '/data/geology.geojson',
-  faults: '/data/faults.geojson',
-  sites: '/data/mineral_sites.geojson',
-  veins: '/data/veins.geojson',
-  boreholes: '/data/boreholes.json',
-  legend: '/data/legend.json',
-  metadata: '/data/metadata.json',
+  geology: `${DATA}/geology.geojson`,
+  faults: `${DATA}/faults.geojson`,
+  sites: `${DATA}/mineral_sites.geojson`,
+  veins: `${DATA}/veins.geojson`,
+  boreholes: `${DATA}/boreholes.json`,
+  legend: `${DATA}/legend.json`,
+  metadata: `${DATA}/metadata.json`,
 } as const;
 
 export type RGBA = [number, number, number, number];

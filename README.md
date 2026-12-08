@@ -6,6 +6,9 @@ map, the mineral occurrences and old workings recorded on it, and the
 public boreholes of BRGM's Banque du sous-sol, drawn underground on the
 terrain.
 
+**Live map:** https://citizenu03bb.github.io/largentiere-viewer/
+(3D view: [`?view=3d`](https://citizenu03bb.github.io/largentiere-viewer/?view=3d)).
+
 ![3D view: geology draped on the terrain, boreholes below a see-through surface](docs/screenshots/3d-boreholes.webp)
 
 | 2D map | 3D terrain |
@@ -61,7 +64,8 @@ paths from collar to depth.
 ## Ask the map
 
 `ask/` is a small FastAPI service. The web app shows the "Ask the map" panel
-only when it answers on `/api`, so the static build works without it.
+only when it answers on `/api`, so the static build works without it. It needs
+a local model, so it is not part of the live map: run it locally (below).
 
 ![Ask the map: answer with cited formations and boreholes highlighted](docs/screenshots/ask-the-map.webp)
 
@@ -149,6 +153,10 @@ large, younger NE-SW faults, so its contribution should not be read as the
 ore-controlling structure.
 
 ## Run locally
+
+The live map is built by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
+on every push to `main`: pipeline tests, BRGM downloads, layers, then the app.
+The same steps by hand:
 
 ```bash
 # 1. Geology: BRGM BD Charm-50 for Ardèche (department 007), about 33 MB

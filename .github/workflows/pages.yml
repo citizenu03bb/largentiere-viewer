@@ -1,0 +1,82 @@
+# Rebuild the web layers from BRGM's open data and publish the app on GitHub Pages.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Pipeline tests
+        working-directory: pipeline
+        run: uv run pytest -q
+
+      # BD Charm-50 zips change rarely (last update 2019): keep them between runs,
+      # so a deploy does not depend on InfoTerre being up.
+      - name: Cache BRGM maps
+        uses: actions/cache@v4
+        with:
+          path: data/raw/*.zip
+          key: bdcharm50-007-030-v1
+
+      - name: Download BRGM maps (Ardèche 007, Gard 030)
+        run: |
+          mkdir -p data/raw && cd data/raw
+          for d in 007 030; do
+            [ -f GEO050K_HARM_$d.zip ] || curl -fsSL --retry 3 -O "https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_$d.zip"
+            unzip -q -o GEO050K_HARM_$d.zip -d GEO050K_HARM_$d
+          done
+
+      - name: Build layers (boreholes from the BRGM WFS, geology, favourability)
+        working-directory: pipeline
+        run: |
+          uv run fetch-boreholes
+          uv run build-layers
+          uv run prospectivity
+
+      - name: Build the app
+        working-directory: web
+        env:
+          VITE_STATIC: "1"
+        run: |
+          npm ci
+          npx tsc -b
+          npx vite build --base=/${{ github.event.repository.name }}/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

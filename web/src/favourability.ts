@@ -24,9 +24,9 @@ export type Cell = {
 };
 
 export const FAVOURABILITY_URL = {
-  meta: '/data/favourability.json',
-  image: '/data/favourability.png',
-  evidence: '/data/evidence.png',
+  meta: `${import.meta.env.BASE_URL}data/favourability.json`,
+  image: `${import.meta.env.BASE_URL}data/favourability.png`,
+  evidence: `${import.meta.env.BASE_URL}data/evidence.png`,
 } as const;
 
 export async function loadEvidence(url: string): Promise<Evidence> {

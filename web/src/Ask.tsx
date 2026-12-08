@@ -50,6 +50,8 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // The static GitHub Pages build has no question server: don't probe for one.
+    if (import.meta.env.VITE_STATIC) return;
     fetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
       .then((h: { ok: boolean; model: string; favourability?: boolean } | null) => {
