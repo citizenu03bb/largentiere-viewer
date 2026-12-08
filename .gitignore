@@ -10,3 +10,6 @@ __pycache__/
 .pytest_cache/
 *.tsbuildinfo
 .cache/
+
+# Derived grids and scores (rebuild with: uv run prospectivity)
+data/derived/

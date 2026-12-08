@@ -113,6 +113,18 @@ Tests use a fake model (`cd ask && uv run pytest`).
   tile): the first 3D view takes about 2 s on a desktop GPU, and new
   terrain streams in as you move.
 
+## Favourability model (experimental, not in the app yet)
+
+[docs/prospectivity.md](docs/prospectivity.md) ranks 100 m cells of the
+Ardèche and Gard maps for Largentière-type Pb-Zn. There are only 9
+Triassic-hosted deposits in the BRGM maps of five departments, too few to
+train a model. So the weights (Triassic host, basement–cover contact,
+faults) were set from the deposit model and written down before scoring.
+All deposits then serve as test data, against the baseline "be on the
+Trias". Result: the Trias alone does most of the work. Within the Trias,
+the model ranks the deposits above a random cell (AUC 0.74, 8 sites), a
+modest signal reported with its limits.
+
 ## Run locally
 
 ```bash
@@ -129,6 +141,9 @@ cd web && npm install && npm run dev
 
 # 4. Optional: ask the map (Ollama with gemma4:e4b-it-q4_K_M and embeddinggemma)
 cd ask && uv run ask-server   # listens on 127.0.0.1:8791; the app proxies /api to it
+
+# 5. Optional: favourability model (needs the Gard map too, department 030, in data/raw)
+cd pipeline && uv run prospectivity   # writes data/derived/
 ```
 
 ## Data and licences
