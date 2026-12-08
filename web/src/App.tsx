@@ -100,10 +100,11 @@ export default function App() {
   const showLabels = viewState.zoom >= LABEL_MIN_ZOOM;
 
   const layers = useMemo(() => {
-    // The terrain extension stays attached in both modes: without a terrain layer it
-    // draws normally, and switching modes does not rebuild the 10 000+ geology polygons.
+    // The terrain extension stays attached in both modes, so switching does not rebuild
+    // the 10 000+ geology polygons. Draped layers draw nothing without a terrain layer,
+    // so in 2D they use offset mode, which draws them as usual at zero height.
     // In 3D the map layers are draped on the terrain; points float at ground level.
-    const drape = { extensions: [onTerrain], terrainDrawMode: 'drape' as const };
+    const drape = { extensions: [onTerrain], terrainDrawMode: is3d ? ('drape' as const) : ('offset' as const) };
     const offset = { extensions: [onTerrain], terrainDrawMode: 'offset' as const };
     const z = (metres: number) => metres * exaggeration;
 
