@@ -27,6 +27,9 @@ terrain.
 - **3D view**: the map draped on the relief, with adjustable vertical
   exaggeration and a surface you can make see-through to show the
   boreholes beneath it. `?view=3d` opens it directly.
+- **Ask the map** (optional, local): questions in English or French,
+  answered from the map's own data by a local model, with the cited
+  formations, boreholes and sites highlighted on the map.
 
 ## Method
 
@@ -55,6 +58,36 @@ elevation tiles textured with the IGN map; the geology, faults and veins
 are draped on it with the terrain extension, and boreholes are vertical
 paths from collar to depth.
 
+## Ask the map
+
+`ask/` is a small FastAPI service. The web app shows the "Ask the map" panel
+only when it answers on `/api`, so the static build works without it.
+
+![Ask the map: answer with cited formations and boreholes highlighted](docs/screenshots/ask-the-map.webp)
+
+Each question goes through three steps:
+
+1. **Plan.** A local model (Gemma 4 E4B through Ollama) turns the question
+   into filters (borehole purpose, substances, depth; site kind and
+   substances; district or whole department) and a short legend search
+   phrase. Its output is constrained by a JSON schema, and explicit depth
+   phrases such as "deeper than 500 m" are parsed in code, because the
+   model sometimes swaps minimum and maximum.
+2. **Evidence.** Python runs the filters, searches the 316 legend texts by
+   embedding (`embeddinggemma`, multilingual), and counts, from the
+   geology polygons, which formations the matching mineral sites lie on and
+   which the matching boreholes start in. Only 13 legend texts mention
+   mineralisation, so these counts, not the legend wording, are what answer
+   questions such as "which rocks host the lead-zinc?". A borehole's
+   formation is the rock at its collar, not the rock it reached at depth,
+   and the evidence and prompt say so.
+3. **Answer.** The model answers from that evidence only and cites each
+   fact with a tag; the server removes any citation that was not in the
+   evidence, and the app turns the rest into clickable chips. The filters
+   used are shown under the answer, so a misread question is visible.
+
+Tests use a fake model (`cd ask && uv run pytest`).
+
 ## Limits
 
 - **Boreholes are drawn vertical to the depth reached.** The public BSS
@@ -71,6 +104,11 @@ paths from collar to depth.
 - **Data size**: the geology of the whole department is one 8.7 MB GeoJSON
   file (1.8 MB gzipped), loaded once. Vector tiles (PMTiles) would load
   only what is on screen; at this size they were not needed.
+- **Ask the map** runs only locally: about 20 s per question on a 6 GB
+  laptop GPU. A small model can still misread a question, which is why the
+  filters are shown; it never estimates resources or grades. The map and
+  the model share the GPU, so the server embeds on the CPU and unloads the
+  model one minute after an answer (`ASK_KEEP_ALIVE`).
 - **3D loading** depends on the elevation tile host (AWS, about 0.1–0.4 s a
   tile): the first 3D view takes about 2 s on a desktop GPU, and new
   terrain streams in as you move.
@@ -88,6 +126,9 @@ cd pipeline && uv run fetch-boreholes && uv run pytest -q && uv run build-layers
 
 # 3. Start the app
 cd web && npm install && npm run dev
+
+# 4. Optional: ask the map (Ollama with gemma4:e4b-it-q4_K_M and embeddinggemma)
+cd ask && uv run ask-server   # listens on 127.0.0.1:8791; the app proxies /api to it
 ```
 
 ## Data and licences

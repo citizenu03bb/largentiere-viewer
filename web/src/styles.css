@@ -132,3 +132,62 @@ footer {
   color: #fff;
   border-color: #2b3a4a;
 }
+
+.ask textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #afc4ce;
+  border-radius: 5px;
+}
+.ask .buttons button[type='submit'] {
+  background: #2b3a4a;
+  color: #fff;
+  border-color: #2b3a4a;
+}
+.ask .buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.examples {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.examples button {
+  text-align: left;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px dashed #afc4ce;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.answer p:first-child {
+  line-height: 1.6;
+}
+.cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  border: 1px solid #afc4ce;
+  border-radius: 9px;
+  background: #eef4f7;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.cite .swatch {
+  width: 9px;
+  height: 9px;
+  margin: 0;
+}
+.error {
+  color: #b00020;
+}

@@ -1,0 +1,72 @@
+"""The map's own data, as the web app loads it, plus each point's host formation."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import geopandas as gpd
+from shapely.geometry import box
+
+ROOT = Path(__file__).resolve().parents[3]
+DATA_DIR = ROOT / "web/public/data"
+# Largentière district (min_lon, min_lat, max_lon, max_lat), as in the borehole download.
+DISTRICT = (4.14, 44.44, 4.46, 44.66)
+
+
+@dataclass
+class MapData:
+    legend: dict[int, dict]
+    boreholes: list[dict]
+    sites: list[dict]
+    geology: gpd.GeoDataFrame
+    district_area_km2: dict[int, float] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, data_dir: Path = DATA_DIR) -> MapData:
+        legend = {row["legend_code"]: row for row in json.loads((data_dir / "legend.json").read_text())}
+        boreholes = json.loads((data_dir / "boreholes.json").read_text())
+        site_fc = json.loads((data_dir / "mineral_sites.geojson").read_text())
+        sites = []
+        for index, f in enumerate(site_fc["features"]):
+            lon, lat = f["geometry"]["coordinates"][:2]
+            p = f["properties"]
+            substances = [s for s in (p.get("substances") or "").split(",") if s]
+            sites.append({"index": index, "lon": lon, "lat": lat, "kind": p["kind"], "description": p["description"], "substances": substances})
+        geology = gpd.read_file(data_dir / "geology.geojson", engine="pyogrio")[["legend_code", "geometry"]]
+        data = cls(legend, boreholes, sites, geology)
+        data._attach_host_formations()
+        data._district_areas()
+        return data
+
+    def _attach_host_formations(self) -> None:
+        """Set `formation` on every borehole and site: the legend code of the polygon it sits on."""
+        for records in (self.boreholes, self.sites):
+            if not records:
+                continue
+            points = gpd.GeoDataFrame(
+                {"i": range(len(records))},
+                geometry=gpd.points_from_xy([r["lon"] for r in records], [r["lat"] for r in records]),
+                crs=self.geology.crs,
+            )
+            joined = gpd.sjoin(points, self.geology, how="left", predicate="within").drop_duplicates("i")
+            for i, code in zip(joined["i"], joined["legend_code"]):
+                records[i]["formation"] = None if code != code else int(code)  # NaN check
+
+    def _district_areas(self) -> None:
+        clip = gpd.clip(self.geology, box(*DISTRICT))
+        metric = clip.to_crs(2154)
+        areas = metric.geometry.area.groupby(metric["legend_code"]).sum() / 1e6
+        self.district_area_km2 = {int(k): round(float(v), 2) for k, v in areas.items() if v > 0.005}
+
+    def formation_bounds(self, codes: list[int]) -> tuple[float, float, float, float] | None:
+        """Bounds of these formations inside the district, or None if absent there."""
+        if not codes:
+            return None
+        g = self.geology[self.geology["legend_code"].isin(codes)]
+        g = g.cx[DISTRICT[0] : DISTRICT[2], DISTRICT[1] : DISTRICT[3]]
+        if g.empty:
+            return None
+        minx, miny, maxx, maxy = gpd.clip(g, box(*DISTRICT)).total_bounds
+        return (float(minx), float(miny), float(maxx), float(maxy))

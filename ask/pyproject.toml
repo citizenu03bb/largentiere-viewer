@@ -1,0 +1,26 @@
+[project]
+name = "geoviewer-ask"
+version = "0.1.0"
+description = "Ask the Largentière map questions, answered from its data by a local model"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "numpy>=1.26",
+    "geopandas>=1.0",
+    "pyogrio>=0.10",
+]
+
+[project.scripts]
+ask-server = "geoviewer_ask.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/geoviewer_ask"]
