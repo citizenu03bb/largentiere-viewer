@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Folded strata (Trias sandstone over limestone, schist and basement) cut by a borehole that ends in ore. -->
+  <defs>
+    <clipPath id="tile"><rect width="64" height="64" rx="12"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="64" height="64" fill="#c9844a"/>
+    <path d="M0 23Q32 13 64 21V64H0Z" fill="#ead6a6"/>
+    <path d="M0 37Q32 27 64 35V64H0Z" fill="#7d8c97"/>
+    <path d="M0 50Q32 41 64 48V64H0Z" fill="#2b3a4a"/>
+    <rect x="39" width="6" height="40" fill="#1d2733"/>
+    <circle cx="42" cy="41" r="10" fill="#1d2733"/>
+    <circle cx="42" cy="41" r="6" fill="#2a9fc9"/>
+  </g>
+</svg>
