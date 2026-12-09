@@ -15,6 +15,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import geopandas as gpd
+import shapely
 
 from .ask_index import write_ask_index
 from .boreholes import SNAPSHOT as BOREHOLES_SNAPSHOT, build_boreholes
@@ -24,7 +25,16 @@ SOURCE_CRS = 2154  # Lambert-93, the CRS of every BD Charm-50 layer
 # 5 decimal places of a degree is about 1 m here, well under the simplification
 # tolerance, and makes the gzipped geology about 20% smaller than 6 places.
 COORDINATE_DECIMALS = 5
-SIMPLIFY_M = {"geology": 10.0, "faults": 10.0, "veins": 5.0}  # ~0.2 mm at 1:50 000
+SIMPLIFY_M = {"geology": 15.0, "faults": 10.0, "veins": 5.0}  # ~0.2-0.3 mm at 1:50 000
+# Geology is simplified as a coverage (shapely.coverage_simplify), so neighbours keep
+# their shared edges: no overlaps, no slivers. Its Visvalingam-Whyatt tolerance is not
+# a distance like Douglas-Peucker's: 15 m deviates about as much as 10 m of the old
+# per-polygon simplify (95th percentile ~12 m) for about 1.5x the vertices.
+# Lines shorter than this, once written, collapse to a point: they are dropped.
+MIN_LINE_DEG = 10.0**-COORDINATE_DECIMALS
+# A department can reuse a CODE_LEG for different units (012: 282; 034: 85, 111, 112).
+# Each extra unit gets CODE_LEG * LEGEND_CODE_STEP + k, so codes stay integers.
+LEGEND_CODE_STEP = 1000
 
 MINERAL_SITE_KINDS = {
     "Filon minéralisé": "vein",
@@ -118,11 +128,35 @@ def layer_path(raw: Path, dept: str, name: str) -> Path:
     return raw / f"GEO050K_HARM_{dept}" / f"GEO050K_HARM_{dept}_{name}_2154.shp"
 
 
+def unique_legend_codes(g: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Give each (legend_code, notation) its own code; fail if one code then means two things.
+
+    Where a department reuses a code, the notations are sorted: the first keeps the code,
+    the k-th gets code * LEGEND_CODE_STEP + k. Departments without reuse are unchanged.
+    """
+    g = g.copy()
+    pairs = g[["legend_code", "notation"]].drop_duplicates().sort_values(["legend_code", "notation"], na_position="first")
+    rank = pairs.groupby("legend_code").cumcount()
+    new_code = {
+        (code, notation): code if k == 0 else code * LEGEND_CODE_STEP + k
+        for code, notation, k in zip(pairs["legend_code"], pairs["notation"], rank)
+    }
+    added = {new for (code, _), new in new_code.items() if new != code}
+    if len(set(new_code.values())) != len(new_code) or added & set(pairs["legend_code"]):
+        raise ValueError("re-keyed legend codes collide with existing ones")
+    g["legend_code"] = [new_code[key] for key in zip(g["legend_code"], g["notation"])]
+    meaning = g[["legend_code", "notation", "description", "color"]].drop_duplicates()
+    clash = meaning[meaning.duplicated("legend_code", keep=False)]
+    if len(clash):
+        raise ValueError(f"legend codes with more than one description or colour: {sorted(set(clash['legend_code']))}")
+    return g
+
+
 def build_geology(raw: Path, dept: str) -> tuple[gpd.GeoDataFrame, list[dict]]:
     g = gpd.read_file(layer_path(raw, dept, "S_FGEOL"))
     g["color"] = [cmyk_to_hex(*row) for row in g[["C_FOND", "M_FOND", "J_FOND", "N_FOND"]].itertuples(index=False)]
     g = g.rename(columns={"NOTATION": "notation", "DESCR": "description", "CODE_LEG": "legend_code", "CARTE": "sheet"})
-    g = g[["notation", "description", "legend_code", "sheet", "color", "geometry"]]
+    g = unique_legend_codes(g[["notation", "description", "legend_code", "sheet", "color", "geometry"]])
     legend = (
         g.drop(columns="geometry")
         .assign(area_km2=g.geometry.area / 1e6)
@@ -160,13 +194,26 @@ def build_veins(raw: Path, dept: str) -> gpd.GeoDataFrame:
     return g.rename(columns={"DESCR": "description"})[["description", "geometry"]]
 
 
-def to_web(g: gpd.GeoDataFrame, tolerance: float | None) -> gpd.GeoDataFrame:
+def to_web(g: gpd.GeoDataFrame, tolerance: float | None, coverage: bool = False) -> gpd.GeoDataFrame:
+    """Simplify in Lambert-93 and reproject to WGS84.
+
+    coverage=True simplifies the polygons together, keeping shared edges shared;
+    otherwise each feature is simplified on its own. Lines that would be written
+    as a single point (shorter than the output precision) are dropped.
+    """
     if g.crs is None or g.crs.to_epsg() != SOURCE_CRS:
         raise ValueError(f"expected EPSG:{SOURCE_CRS}, got {g.crs}")
     g = g[g.geometry.notna() & ~g.geometry.is_empty].copy()
-    if tolerance:
+    if tolerance and coverage:
+        g["geometry"] = shapely.coverage_simplify(g.geometry.values, tolerance)
+    elif tolerance:
         g["geometry"] = g.geometry.simplify(tolerance, preserve_topology=True)
-    return g.to_crs(4326)
+    g = g.to_crs(4326)
+    lines = g.geom_type.isin(["LineString", "MultiLineString"])
+    if lines.any():
+        snapped = shapely.set_precision(g.geometry.values, MIN_LINE_DEG)
+        g = g[~lines | (shapely.length(snapped) > 0)]
+    return g
 
 
 def write_geojson(g: gpd.GeoDataFrame, path: Path) -> int:
@@ -191,7 +238,7 @@ def main(argv: list[str] | None = None) -> None:
 
     geology, legend = build_geology(args.raw, args.dept)
     layers = {
-        "geology": to_web(geology, SIMPLIFY_M["geology"]),
+        "geology": to_web(geology, SIMPLIFY_M["geology"], coverage=True),
         "faults": to_web(build_faults(args.raw, args.dept), SIMPLIFY_M["faults"]),
         "mineral_sites": to_web(build_mineral_sites(args.raw, args.dept), None),
         "veins": to_web(build_veins(args.raw, args.dept), SIMPLIFY_M["veins"]),
@@ -227,7 +274,8 @@ def main(argv: list[str] | None = None) -> None:
     }
     (args.out / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     print(f"legend entries {len(legend)}; bounds {bounds}")
-    ask_index = write_ask_index(args.out)
+    # Hosts and district areas come from the unsimplified polygons, not geology.geojson.
+    ask_index = write_ask_index(args.out, geology.to_crs(4326))
     print(f"ask index      {ask_index.stat().st_size / 1e3:6.1f} kB")
 
 

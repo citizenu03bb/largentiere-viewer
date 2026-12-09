@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildAskData, type AskIndex } from './data';
-import { applyDepthPhrases, applyQuestionRules, buildResult, distancePhrase, finalPlan, firstJsonObject, gather, parsePlan, validateCitations, type PickedCell, type Plan } from './engine';
+import { applyDepthPhrases, applyQuestionRules, buildResult, distancePhrase, finalPlan, firstJsonObject, gather, parsePlan, validateCitations, type AskData, type PickedCell, type Plan } from './engine';
 import { topShare } from '../favourability';
 import fixtures from './fixtures.json';
 import { pyFixed, pyFloat, pyRegex } from './py';
@@ -53,6 +53,31 @@ describe.skipIf(!haveData)('the Python engine fixtures', () => {
       else expect(bbox).toBeNull();
     });
   }
+});
+
+describe('district area wording', () => {
+  const plan: Plan = {
+    about_map: true, area: 'district', legend_query: 'q', favourability: false,
+    boreholes: { include: false, purposes: [], substances: [] }, sites: { include: false, kinds: [], substances: [] },
+  };
+  const evidence = (area: Map<number, number>) => {
+    const data: AskData = {
+      legend: new Map([[2, { notation: 'j1', description: 'Calcaires du Lias' }]]),
+      boreholes: [], sites: [], districtArea: area, districtBounds: new Map(), fav: null, search: () => [2],
+    };
+    return gather(data, 'Where is the limestone?', plan).text;
+  };
+  it('says "< 0.01 km²" for a formation too small to measure', () => {
+    const text = evidence(new Map([[2, 0]]));
+    expect(text).toContain('< 0.01 km² in the district');
+    expect(text).not.toContain('0.0 km²');
+    expect(text).not.toContain('not mapped');
+  });
+  it('writes a measurable area as is, and an absent formation as not mapped', () => {
+    expect(evidence(new Map([[2, 0.5]]))).toContain('0.5 km² in the district');
+    expect(evidence(new Map([[2, 0.01]]))).toContain('0.01 km² in the district');
+    expect(evidence(new Map())).toContain('not mapped in the district');
+  });
 });
 
 describe('Python behaviours', () => {

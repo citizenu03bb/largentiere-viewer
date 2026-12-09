@@ -125,6 +125,59 @@ def test_ask_end_to_end(data, tmp_path):
     assert result["bbox"] == [4.2, 44.5, 4.21, 44.51]
 
 
+def test_formation_with_no_measurable_area_reads_as_under_a_hundredth_of_a_km2(data, tmp_path):
+    data.district_area_km2[2] = 0.0
+    llm = FakeLLM([plan_json(legend_query="calcaires"), "ok"])
+    AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path)).ask("Where is the limestone?")
+    evidence = llm.prompts[1]
+    assert "[F-2] j1" in evidence and "< 0.01 km² in the district" in evidence
+    assert "0.0 km²" not in evidence and "not mapped in the district" not in evidence
+
+
+def test_formation_absent_from_the_district_is_still_not_mapped(data, tmp_path):
+    del data.district_area_km2[2]
+    llm = FakeLLM([plan_json(legend_query="calcaires"), "ok"])
+    AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path)).ask("Where is the limestone?")
+    assert "not mapped in the district" in llm.prompts[1]
+
+
+def test_load_takes_hosts_areas_and_bounds_from_ask_index(tmp_path):
+    (tmp_path / "legend.json").write_text(json.dumps(list(LEGEND.values())))
+    (tmp_path / "boreholes.json").write_text(json.dumps(HOLES))
+    feats = [
+        {"type": "Feature", "properties": {"kind": s["kind"], "description": s["description"], "substances": ",".join(s["substances"])},
+         "geometry": {"type": "Point", "coordinates": [s["lon"], s["lat"]]}}
+        for s in SITES
+    ]
+    (tmp_path / "mineral_sites.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+    # Geometry says formation 1 west of 4.30, formation 2 east of it ...
+    geology = gpd.GeoDataFrame({"legend_code": [1, 2]}, geometry=[box(4.15, 44.45, 4.30, 44.60), box(4.30, 44.45, 4.45, 44.60)], crs=4326)
+    geology.to_file(tmp_path / "geology.geojson", driver="GeoJSON")
+    # ... the index says otherwise, and the index must win.
+    index = {
+        "district": [4.14, 44.44, 4.46, 44.66],
+        "host": {"boreholes": {"BSS1": 2, "BSS2": None}, "sites": [2, 1]},
+        "district_area_km2": {"1": 0.0, "2": 12.5},
+        "district_bounds": {"1": [4.2, 44.5, 4.21, 44.51], "2": [4.3, 44.46, 4.4, 44.52]},
+    }
+    (tmp_path / "ask_index.json").write_text(json.dumps(index))
+
+    data = MapData.load(tmp_path)
+
+    assert [h["formation"] for h in data.boreholes] == [2, None]
+    assert [s["formation"] for s in data.sites] == [2, 1]
+    assert data.district_area_km2 == {1: 0.0, 2: 12.5}
+    assert data.formation_bounds([1]) == (4.2, 44.5, 4.21, 44.51)
+    assert data.formation_bounds([1, 2]) == (4.2, 44.46, 4.4, 44.52)
+    assert data.formation_bounds([99]) is None
+
+    # Without the index the same folder falls back to the geometry.
+    (tmp_path / "ask_index.json").unlink()
+    fallback = MapData.load(tmp_path)
+    assert [h["formation"] for h in fallback.boreholes] == [1, 2]
+    assert fallback.district_bounds is None
+
+
 def test_ask_refuses_off_topic(data, tmp_path):
     llm = FakeLLM([plan_json(about_map=False)])
     engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path))

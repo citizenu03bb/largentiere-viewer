@@ -340,7 +340,8 @@ export function gather(data: AskData, question: string, plan: Plan, cell: Picked
       const e = data.legend.get(code)!;
       const holeN = holes.filter((h) => h.formation === code).length;
       const siteN = sites.filter((s) => s.formation === code).length;
-      const extra = [data.districtArea.has(code) ? `${pyFloat(data.districtArea.get(code)!)} km² in the district` : 'not mapped in the district'];
+      const km2 = data.districtArea.get(code);
+      const extra = [km2 === undefined ? 'not mapped in the district' : km2 >= 0.01 ? `${pyFloat(km2)} km² in the district` : '< 0.01 km² in the district'];
       if (siteN) extra.push(`${siteN} of the matched mineral sites lie on it`);
       if (holeN) extra.push(`${holeN} of the matched boreholes start (collar) on it`);
       lines.push(`[F-${code}] ${e.notation || ''}: ${pySlice(e.description, 400)} (${extra.join('; ')})`);
