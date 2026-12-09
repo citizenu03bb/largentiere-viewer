@@ -5,6 +5,7 @@ import { ChromeModel, chromeModelStatus, type ChromeStatus } from './ask/chromeM
 import { ANSWER_SYSTEM, PLAN_SYSTEM } from './ask/engine';
 import { MODEL_BYTES, modelCached, removeModel } from './ask/opfs';
 import { BOREHOLE_STYLE, SITE_STYLE, type Borehole, type LegendEntry, type SiteFeature } from './data';
+import type { GeologyIndex } from './geometry';
 
 export type AskResult = {
   question: string;
@@ -33,6 +34,8 @@ const EXAMPLES = [
 ];
 const FAVOURABILITY_EXAMPLE = 'Which formations rank highest for lead-zinc favourability, and why?';
 const CELL_EXAMPLE = 'Why does the selected cell rank where it does?';
+// The question server rejects longer questions.
+const MAX_QUESTION = 500;
 const CITATION = /\[(F|B|S|M|C)-([A-Za-z0-9_/]+)\]/g;
 
 type Props = {
@@ -42,6 +45,10 @@ type Props = {
   result: AskResult | null;
   onResult: (result: AskResult | null) => void;
   onPick: (target: AskTarget) => void;
+  /** The geology the map already loaded, to find the formation under a selected cell. */
+  geology: GeologyIndex;
+  /** Whether the favourability layer exists in this build (the server reports it in server mode). */
+  favourability: boolean;
   /** The cell selected on the favourability layer, sent with the question. */
   cell: SelectedCell | null;
 };
@@ -74,7 +81,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * uses Chrome's built-in model where Chrome has one, or offers to run Gemma 4 E2B in this
  * browser, a 3.7 GB download the visitor opts into.
  */
-export default function Ask({ legend, boreholes, sites, result, onResult, onPick, cell }: Props) {
+export default function Ask({ legend, boreholes, sites, result, onResult, onPick, geology, favourability: hasFavourability, cell }: Props) {
   const [backend, setBackend] = useState<Backend>({ kind: 'probing' });
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState<false | 'plan' | 'answer'>(false);
@@ -253,7 +260,7 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
     );
   }
 
-  const favourability = backend.kind === 'server' ? backend.favourability : true;
+  const favourability = backend.kind === 'server' ? backend.favourability : hasFavourability;
 
   const ask = async (q: string) => {
     if (q.trim().length < 3 || busy) return;
@@ -269,7 +276,7 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
         else if (gemma.current?.loaded) local = { kind: 'gemma', model: gemma.current };
         else throw new Error('The model is not loaded.');
         onResult(
-          await askInBrowser(local, q.trim(), legend, boreholes, sites, cell, (text) => {
+          await askInBrowser(local, q.trim(), legend, boreholes, sites, geology, cell, (text) => {
             setBusy('answer');
             setStreamed(text);
           }),
@@ -327,7 +334,7 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
     }
     if (kind === 'B') {
       const hole = boreholes.find((b) => b.id === ref);
-      if (!hole) return null;
+      if (!hole) return <span key={key} className="cite" title="This borehole is not in the loaded data">borehole {ref}</span>;
       return (
         <button key={key} className="cite" title={BOREHOLE_STYLE[hole.purpose].label} onClick={() => onPick({ type: 'borehole', hole })}>
           {hole.reference} · {Math.round(hole.depth)} m
@@ -361,6 +368,7 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
         <textarea
           value={question}
           rows={2}
+          maxLength={MAX_QUESTION}
           placeholder="Ask about the rocks, boreholes or mineral sites…"
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {
