@@ -76,6 +76,21 @@ SUBSTANCE_WORDS = re.compile(
     r"copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|quartz|\bores?\b|minerai|minérali|minerali|metal|métal",
     re.I,
 )
+# The substances a question names, by code. A substance filter keeps exactly these when the
+# question names any: Gemini Nano sometimes lists every substance for "lead-zinc".
+SUBSTANCE_NAMES = {
+    "Pb": re.compile(r"lead|plomb|\bpb\b|galen", re.I),
+    "Zn": re.compile(r"zinc|\bzn\b|blende|sphal", re.I),
+    "Ag": re.compile(r"silver|\bargent", re.I),
+    "Ba": re.compile(r"bari?te|baryt", re.I),
+    "F": re.compile(r"fluori", re.I),
+    "Fe": re.compile(r"\biron\b|\bfer\b", re.I),
+    "Cu": re.compile(r"copper|cuivre", re.I),
+    "Au": re.compile(r"\bgold\b|[ld]['’]or\b", re.I),
+    "As": re.compile(r"arsen", re.I),
+    "Sb": re.compile(r"antimon", re.I),
+    "Q": re.compile(r"quartz", re.I),
+}
 # An unfiltered list of every borehole or site is kept only when the question names them
 # (E2B includes them all for "Why does the selected cell rank where it does?").
 BOREHOLE_WORDS = re.compile(r"borehole|sondage|forage|\bwells?\b|\bpuits\b|drill|for[ée]|\bdeep|profond|depth", re.I)
@@ -473,6 +488,11 @@ def apply_question_rules(plan: Plan, question: str) -> Plan:
         for f in ("boreholes", "sites"):
             if getattr(plan, f).get("substances"):
                 setattr(plan, f, {**getattr(plan, f), "substances": []})
+    named = [code for code, words in SUBSTANCE_NAMES.items() if words.search(question)]
+    if named:
+        for f in ("boreholes", "sites"):
+            if getattr(plan, f).get("substances"):
+                setattr(plan, f, {**getattr(plan, f), "substances": named})
     if not PURPOSE_WORDS.search(question) and plan.boreholes.get("purposes"):
         plan.boreholes = {**plan.boreholes, "purposes": []}
     if _unfiltered(plan.boreholes) and not BOREHOLE_WORDS.search(question):

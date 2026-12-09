@@ -1,11 +1,12 @@
-// "Ask the map" with the model in this browser: the engine's data, built once from the app's
-// files, and the formation under a selected favourability cell.
+// "Ask the map" with a model in this browser (Chrome's own, or Gemma 4 E2B): the engine's data,
+// built once from the app's files, and the formation under a selected favourability cell.
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
 import { DATA_URL, type Borehole, type LegendEntry, type SiteFeature } from '../data';
 import { FAVOURABILITY_URL, type Cell } from '../favourability';
 import type { BrowserModel } from './browserModel';
+import { CHROME_LABEL, type ChromeModel } from './chromeModel';
 import { ASK_INDEX_URL, buildAskData, type AskIndex } from './data';
-import { ask, type AskData, type AskResult, type FavMeta } from './engine';
+import { ask, PLAN_SCHEMA, type AskData, type AskResult, type FavMeta } from './engine';
 import { legendSearch } from './legendSearch';
 import { MODEL_LABEL } from './opfs';
 
@@ -62,8 +63,18 @@ async function formationAt(lon: number, lat: number): Promise<number | null> {
 
 export type SelectedCell = { lon: number; lat: number; cell: Cell };
 
+// Gemini Nano tends to answer French questions in English, despite the system prompt.
+// Function words, not accents: English questions name Largentière and Ardèche too.
+const FRENCH = /(?:^|[\s'’-])(?:le|la|les|des|du|une?|où|quels?|quelles?|est|sont|dans|trouve|pourquoi|combien|montre)(?=[\s?!.,'’-]|$)/i;
+const inFrench = (user: string, question: string) => (FRENCH.test(question) ? `${user}\n\nRéponds en français.` : user);
+
+/** The model answering in this browser: Chrome's built-in model, or Gemma 4 E2B. */
+export type LocalModel = { kind: 'chrome'; model: ChromeModel } | { kind: 'gemma'; model: BrowserModel };
+
+export const localModelLabel = (m: LocalModel) => (m.kind === 'chrome' ? CHROME_LABEL : MODEL_LABEL);
+
 export async function askInBrowser(
-  model: BrowserModel, question: string, legend: Map<number, LegendEntry>, boreholes: Borehole[], sites: SiteFeature[],
+  local: LocalModel, question: string, legend: Map<number, LegendEntry>, boreholes: Borehole[], sites: SiteFeature[],
   selected: SelectedCell | null, onAnswerText: (text: string) => void,
 ): Promise<AskResult> {
   const data = await askData(legend, boreholes, sites);
@@ -71,9 +82,15 @@ export async function askInBrowser(
   let streamed = '';
   return ask(
     data,
-    (system, user, step) =>
-      model.chat(system, user, MAX_NEW[step], step === 'answer' ? (t) => onAnswerText((streamed += t)) : undefined),
-    MODEL_LABEL,
+    local.kind === 'chrome'
+      ? // Gemini Nano plans well only with its reply held to the plan schema.
+        (system, user, step) =>
+          step === 'plan'
+            ? local.model.chat(system, user, undefined, PLAN_SCHEMA)
+            : local.model.chat(system, inFrench(user, question), onAnswerText)
+      : (system, user, step) =>
+          local.model.chat(system, user, MAX_NEW[step], step === 'answer' ? (t) => onAnswerText((streamed += t)) : undefined),
+    localModelLabel(local),
     question,
     picked,
   );

@@ -67,9 +67,13 @@ paths from collar to depth.
 
 The same engine runs in two places:
 
-- **In the browser (the live map).** Visitors with WebGPU can opt in to a
-  3.7 GB download of Gemma 4 E2B, stored in the browser (OPFS) for later
-  visits; questions never leave their computer. The model runs in a Web
+- **In the browser (the live map).** Questions never leave the visitor's
+  computer. Where Chrome has its built-in model (Gemini Nano, through the
+  Prompt API), the panel uses it: nothing to download or opt into, and an
+  answer in about 10 s. Its plans are held to the plan's JSON schema;
+  without that it often writes a schema instead of a plan. Elsewhere,
+  visitors with WebGPU can opt in to a 3.7 GB download of Gemma 4 E2B,
+  stored in the browser (OPFS) for later visits, which runs in a Web
   Worker. `web/src/ask/` is a TypeScript port of the Python engine. It reads
   the prompts, value lists and patterns from `spec.json`, which the Python
   engine writes (`uv run python -m geoviewer_ask.spec`; a test fails when it
@@ -97,7 +101,8 @@ Each question goes through three steps:
    department, a site-kind or borehole-purpose filter is kept only when the
    question names one, a list of every allowed value means "any", and a
    question naming a substance or a rock is never refused as off-topic;
-   likewise substance filters need a named substance, and a list of every
+   likewise substance filters need a named substance (and keep exactly the
+   substances a question names, such as "lead-zinc"), and a list of every
    borehole or site needs the question to name boreholes or sites.
    With these rules the smaller Gemma 4 E2B plans 9 of 10 test questions
    correctly, with or without the schema (`ask/scripts/compare_models.py`).

@@ -328,3 +328,19 @@ def test_filtered_lists_are_kept():
     plan = Plan(boreholes={"include": True, "purposes": ["water"], "substances": []}, sites={"include": True, "kinds": [], "substances": ["Pb"]})
     plan = apply_question_rules(plan, "Water and lead around here?")
     assert plan.boreholes["include"] and plan.sites["include"]
+
+
+@pytest.mark.parametrize(
+    ("question", "listed", "kept"),
+    [
+        ("Which rocks host the lead-zinc mineralisation around Largentière?", SUBSTANCES, ["Pb", "Zn"]),
+        ("Which rocks host the lead-zinc mineralisation around Largentière?", ["Pb", "Zn", "Ag", "Ba"], ["Pb", "Zn"]),
+        ("Où trouve-t-on de la barytine en Ardèche ?", ["Ba", "F"], ["Ba"]),
+        ("Y a-t-il de l'or près de Largentière ?", ["Au", "As"], ["Au"]),
+        ("Lead and silver veins?", ["Pb"], ["Pb", "Ag"]),
+        ("Which ore deposits are near Largentière?", ["Pb", "Zn"], ["Pb", "Zn"]),  # names no substance in particular
+    ],
+)
+def test_substance_filters_keep_the_named_substances(question, listed, kept):
+    plan = Plan(sites={"include": True, "kinds": [], "substances": list(listed)})
+    assert apply_question_rules(plan, question).sites["substances"] == kept

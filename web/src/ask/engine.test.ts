@@ -94,4 +94,17 @@ describe('Python behaviours', () => {
     const p = applyQuestionRules(plan, question);
     expect([p.boreholes.include, p.sites.include]).toEqual([holes, sites]);
   });
+  it.each([
+    ['Which rocks host the lead-zinc mineralisation around Largentière?', ['Pb', 'Zn', 'Ag', 'Ba', 'F', 'Fe', 'Cu', 'Au', 'As', 'Sb', 'Q'], ['Pb', 'Zn']],
+    ['Où trouve-t-on de la barytine en Ardèche ?', ['Ba', 'F'], ['Ba']],
+    ["Y a-t-il de l'or près de Largentière ?", ['Au', 'As'], ['Au']],
+    ['Lead and silver veins?', ['Pb'], ['Pb', 'Ag']],
+    ['Which ore deposits are near Largentière?', ['Pb', 'Zn'], ['Pb', 'Zn']],
+  ])('keeps the substances the question names: %s', (question, listed, kept) => {
+    const plan: Plan = {
+      about_map: true, area: 'district', legend_query: null, favourability: false,
+      boreholes: { include: false }, sites: { include: true, kinds: [], substances: listed },
+    };
+    expect(applyQuestionRules(plan, question).sites.substances).toEqual(kept);
+  });
 });

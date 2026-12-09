@@ -14,6 +14,8 @@ import { mostCommon, pyFixed, pyFloat, pyG, pyPercent, pyRegex, pySlice, truthy,
 
 export const PLAN_SYSTEM: string = spec.plan_system;
 export const ANSWER_SYSTEM: string = spec.answer_system;
+/** The plan's JSON schema, for runtimes that can hold a reply to it. */
+export const PLAN_SCHEMA: object = spec.plan_schema;
 const { purposes: PURPOSES, site_kinds: SITE_KINDS, substances: SUBSTANCES } = spec;
 const LIMITS = spec.limits;
 const DISTRICT = spec.district as [number, number, number, number];
@@ -33,6 +35,8 @@ const MAP_WORDS = re('MAP_WORDS');
 const SUBSTANCE_WORDS = re('SUBSTANCE_WORDS');
 const BOREHOLE_WORDS = re('BOREHOLE_WORDS');
 const SITE_WORDS = re('SITE_WORDS');
+/** The substances a question names, by code: a substance filter keeps exactly these. */
+const SUBSTANCE_NAMES = Object.entries(spec.substance_names).map(([code, source]) => [code, pyRegex(source, true)] as const);
 const FENCED_JSON = /\{[\s\S]*\}/;
 
 export type Filter = Record<string, unknown> & { include: boolean };
@@ -168,6 +172,11 @@ export function applyQuestionRules(plan: Plan, question: string): Plan {
   if (!SUBSTANCE_WORDS.test(question)) {
     if (nonEmpty(p.boreholes.substances)) p.boreholes = { ...p.boreholes, substances: [] };
     if (nonEmpty(p.sites.substances)) p.sites = { ...p.sites, substances: [] };
+  }
+  const named = SUBSTANCE_NAMES.filter(([, words]) => words.test(question)).map(([code]) => code);
+  if (named.length) {
+    if (nonEmpty(p.boreholes.substances)) p.boreholes = { ...p.boreholes, substances: named };
+    if (nonEmpty(p.sites.substances)) p.sites = { ...p.sites, substances: named };
   }
   if (!PURPOSE_WORDS.test(question) && nonEmpty(p.boreholes.purposes)) p.boreholes = { ...p.boreholes, purposes: [] };
   if (unfiltered(p.boreholes) && !BOREHOLE_WORDS.test(question)) p.boreholes = { ...p.boreholes, include: false };

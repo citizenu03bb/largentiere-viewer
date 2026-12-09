@@ -128,3 +128,39 @@ map" panel offers the model as an opt-in where WebGPU is available:
 
 Not done: the `q4f16` file layout (every GPU uses `q4`, 1.86 GB decoder);
 a check on other GPUs and browsers; the spike page stays as the benchmark.
+
+## Follow-up (2026-12-09): Chrome's built-in model
+
+Chrome's Prompt API (`LanguageModel`, stable for web pages since Chrome
+148) runs Gemini Nano on the visitor's computer, downloaded once by Chrome
+for all sites. Tested in Chrome 159 on the same GTX 1660 Ti (6 GB), Nano
+component 2025.8.8, with the recorded questions and evidence:
+
+| | Gemini Nano | Gemma 4 E2B in the page |
+|---|---|---|
+| Start | 2–4 s, nothing to download if Chrome has it | 6 s from OPFS after a 3.65 GB download |
+| Plan | 3–9 s | 8–14 s |
+| Answer | 2.6–8 s (first words after 0.4–1.4 s) | 5–17 s |
+| GPU memory | about 2.9 GB | about 3 GB |
+
+- **Plans need the schema.** Without `responseConstraint`, 9 of 11 replies
+  were a JSON schema, not a plan. With it, 9 of 10 matched E2B's records
+  and the 10th added harmless evidence (like E2B in the browser).
+- **Plans vary between runs** (web pages cannot set the temperature). One
+  of four runs of "which rocks host the lead-zinc" listed every substance,
+  which the engine reads as "any". New rule, in both engines: a substance
+  filter keeps exactly the substances the question names.
+- **It rarely writes a legend phrase** under the schema (1 plan in 14). The
+  engine already searches the legend with the question's words when the
+  filters match nothing, which covers rock-only questions.
+- **Answers** are as accurate as E2B's, with similar slips (a wrong
+  formation name, "sixteen" for 64 boreholes, "carottes" for collars), and
+  it answered French questions in English: the Chrome path adds "Réponds en
+  français." to French questions.
+- **It shares the GPU with the page.** With Gemma loaded in another tab,
+  Nano ran out of memory three times, after which Chrome disables it for
+  that Chrome version (`model_crash_count` in Chrome's `Local State`).
+  The panel never loads Gemma where Chrome's model is available. The model
+  service also dropped one prompt (`UnknownError`), so a failed prompt is
+  retried once with a new session.
+
