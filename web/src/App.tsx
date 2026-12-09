@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import DeckGL from '@deck.gl/react';
 import { FlyToInterpolator, WebMercatorViewport, type Layer, type MapViewState, type PickingInfo } from '@deck.gl/core';
 import { BitmapLayer, GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
@@ -24,6 +24,8 @@ import {
 import Ask, { type AskResult, type AskTarget } from './Ask';
 import { FAVOURABILITY_URL, cellAt, loadEvidence, type Cell, type Evidence, type FavourabilityMeta } from './favourability';
 import { ASK_INDEX_URL, type AskIndex } from './ask/data';
+import { distanceToBoxM, formationAt, formationsNearby, indexGeology, type GeologyIndex } from './locate';
+import { useGeolocation, type Fix } from './useGeolocation';
 
 const LARGENTIERE: MapViewState = { longitude: 4.2939, latitude: 44.542, zoom: 12, pitch: 0, bearing: 0 };
 const ARDECHE: MapViewState = { longitude: 4.37, latitude: 44.8, zoom: 8.6, pitch: 0, bearing: 0 };
@@ -74,6 +76,10 @@ type Mode = '2d' | '3d';
 const INITIAL_MODE: Mode = new URLSearchParams(window.location.search).get('view') === '3d' ? '3d' : '2d';
 const DIMMED = 45;
 const RING: [number, number, number, number] = [255, 214, 0, 255];
+const YOU: [number, number, number, number] = [26, 115, 232, 255];
+// Beyond this, a fix comes from Wi-Fi or the network rather than GPS.
+const COARSE_FIX_M = 500;
+const NEARBY_MAX_M = 300;
 const PANEL_WIDTH = 360;
 const dim = (c: readonly number[], on: boolean): [number, number, number, number] => [c[0], c[1], c[2], on ? (c[3] ?? 255) : DIMMED];
 type Bbox = [number, number, number, number];
@@ -137,6 +143,11 @@ export default function App() {
   const [opacity, setOpacity] = useState(0.7);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [loading, setLoading] = useState(true);
+  const [geologyIndex, setGeologyIndex] = useState<GeologyIndex>([]);
+  const geo = useGeolocation();
+  const fix = geo.state.status === 'on' ? geo.state.fix : null;
+  // Frame the position once per locate, not on every update, so the map can still be panned.
+  const framed = useRef(false);
 
   useEffect(() => {
     fetch(DATA_URL.legend)
@@ -246,7 +257,9 @@ export default function App() {
         highlightColor: [255, 255, 255, 90],
         onDataLoad: (fc) => {
           setLoading(false);
-          setFormationBounds(boundsByFormation((fc as { features: GeologyFeature[] }).features));
+          const features = (fc as { features: GeologyFeature[] }).features;
+          setFormationBounds(boundsByFormation(features));
+          setGeologyIndex(indexGeology(features));
         },
         updateTriggers: { getFillColor: [legend, lit] },
         ...drape,
@@ -347,6 +360,60 @@ export default function App() {
     // Underground traces are drawn before the terrain, so a see-through surface shows them.
     return [traces, terrain, ...mapLayers, collars];
   }, [is3d, exaggeration, surfaceOpacity, boreholes, sites, lit, visible, opacity, legend, showLabels, favMeta, selection]);
+
+  // Where the device is: the formation under it, others within the fix's accuracy, or how far
+  // it is from the mapped area.
+  const here = useMemo(() => {
+    if (!fix) return null;
+    const code = formationAt(geologyIndex, fix.lon, fix.lat);
+    // Coarse fixes are only searched nearby: a network fix's kilometre radius would list half the map.
+    const reach = Math.min(fix.accuracy, NEARBY_MAX_M);
+    return {
+      code,
+      reach,
+      nearby: formationsNearby(geologyIndex, fix.lon, fix.lat, reach, code),
+      awayM: code === null && meta ? distanceToBoxM(meta.bounds_wgs84, fix.lon, fix.lat) : 0,
+    };
+  }, [fix, geologyIndex, meta]);
+
+  const locationLayers = useMemo(() => {
+    if (!fix) return [];
+    const data = [fix];
+    return [
+      new ScatterplotLayer<Fix>({
+        id: 'you-accuracy',
+        data,
+        getPosition: (f) => [f.lon, f.lat],
+        getRadius: (f) => f.accuracy,
+        radiusUnits: 'meters',
+        getFillColor: [YOU[0], YOU[1], YOU[2], 50],
+        getLineColor: [YOU[0], YOU[1], YOU[2], 140],
+        stroked: true,
+        getLineWidth: 1,
+        lineWidthUnits: 'pixels',
+        // Draped in 3D, so the circle lies on the slope.
+        ...{ extensions: [onTerrain], terrainDrawMode: is3d ? ('drape' as const) : ('offset' as const) },
+      }),
+      new ScatterplotLayer<Fix>({
+        id: 'you',
+        data,
+        getPosition: (f) => [f.lon, f.lat],
+        getRadius: 7,
+        radiusUnits: 'pixels',
+        getFillColor: YOU,
+        getLineColor: [255, 255, 255, 255],
+        stroked: true,
+        getLineWidth: 2,
+        lineWidthUnits: 'pixels',
+        billboard: true,
+        ...{ extensions: [onTerrain], terrainDrawMode: 'offset' as const },
+        // Always on top: in 3D the relief would otherwise hide part of it.
+        parameters: { depthCompare: 'always' },
+      }),
+    ];
+  }, [fix, is3d]);
+
+  const allLayers = useMemo(() => [...layers, ...locationLayers], [layers, locationLayers]);
 
   const onClick = (info: PickingInfo) => {
     // With the favourability layer on, a click on the ground explains that cell;
@@ -457,6 +524,21 @@ export default function App() {
     });
   };
 
+  const centreOnYou = (f: Fix) =>
+    flyTo({ ...viewState, longitude: f.lon, latitude: f.lat, zoom: f.accuracy > COARSE_FIX_M ? 12 : Math.max(viewState.zoom, 14) });
+
+  // The first fix of a locate frames it, unless it is outside the mapped area: then the panel
+  // says how far away it is instead of flying to an empty map.
+  useEffect(() => {
+    if (geo.state.status !== 'on') {
+      framed.current = false;
+      return;
+    }
+    if (framed.current || !here || here.awayM > 0) return;
+    framed.current = true;
+    centreOnYou(geo.state.fix);
+  }, [geo.state, here]);
+
   const metalHoles = boreholes.filter((b) => b.purpose === 'metals').length;
 
   return (
@@ -466,7 +548,7 @@ export default function App() {
         onViewStateChange={({ viewState: v }) => setViewState(v as MapViewState)}
         controller
         pickingRadius={5}
-        layers={layers}
+        layers={allLayers}
         onClick={onClick}
         getTooltip={getTooltip}
       >
@@ -515,6 +597,25 @@ export default function App() {
             <button onClick={() => flyTo(LARGENTIERE)}>Largentière</button>
             <button onClick={() => flyTo(ARDECHE)}>All Ardèche</button>
           </div>
+          <div className="buttons">
+            {geo.state.status === 'off' || geo.state.status === 'error' ? (
+              <button onClick={geo.start}>Locate me</button>
+            ) : (
+              <>
+                <button disabled={!fix || (here?.awayM ?? 0) > 0} onClick={() => fix && centreOnYou(fix)}>
+                  Centre on me
+                </button>
+                <button onClick={geo.stop}>Stop locating</button>
+              </>
+            )}
+          </div>
+          <LocationPanel
+            state={geo.state}
+            here={here}
+            legend={legend}
+            ready={geologyIndex.length > 0}
+            onFormation={(entry) => setSelection({ type: 'formation', entry })}
+          />
         </section>
 
         <section>
@@ -604,6 +705,70 @@ export default function App() {
           {meta && <> Built {meta.built}.</>}
         </footer>
       </aside>
+    </div>
+  );
+}
+
+function LocationPanel({
+  state,
+  here,
+  legend,
+  ready,
+  onFormation,
+}: {
+  state: ReturnType<typeof useGeolocation>['state'];
+  here: { code: number | null; reach: number; nearby: number[]; awayM: number } | null;
+  legend: Map<number, LegendEntry>;
+  ready: boolean;
+  onFormation: (entry: LegendEntry) => void;
+}) {
+  if (state.status === 'off') return null;
+  if (state.status === 'error') return <p className="error">{state.message}</p>;
+  const privacy = <p className="hint">Your position stays in this page: it is not stored or sent anywhere.</p>;
+  if (state.status === 'asking' || !here) return <><p className="hint">Finding your position…</p>{privacy}</>;
+  const { fix } = state;
+  const metres = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+  const chip = (code: number) => {
+    const e = legend.get(code);
+    if (!e) return null;
+    return (
+      <button key={code} className="cite" title={e.description} onClick={() => onFormation(e)}>
+        <span className="swatch" style={{ background: e.color ?? 'transparent' }} />
+        {e.notation ?? code}
+      </button>
+    );
+  };
+  let body;
+  if (here.awayM > 0) {
+    const km = here.awayM / 1000;
+    body = <p>You are about {km < 10 ? km.toFixed(1) : Math.round(km).toLocaleString('en')} km from the mapped area, which covers Ardèche.</p>;
+  } else if (!ready) {
+    body = <p className="hint">Loading geology…</p>;
+  } else if (here.code === null) {
+    body = <p>No formation is mapped at your position.</p>;
+  } else {
+    const e = legend.get(here.code);
+    body = (
+      <>
+        <p>You are on {chip(here.code)}</p>
+        {e && <p className="hint">{e.description.length > 140 ? `${e.description.slice(0, 140)}…` : e.description}</p>}
+        {here.nearby.length > 0 && (
+          <p>
+            Within {metres(here.reach)} you could also be on {here.nearby.map(chip)}
+          </p>
+        )}
+      </>
+    );
+  }
+  return (
+    <div className="you">
+      {body}
+      <p className="hint">
+        Position ±{metres(fix.accuracy)}
+        {fix.accuracy > COARSE_FIX_M && ': probably from Wi-Fi or the network, not GPS'}.
+        {here.code !== null && ' Contacts on the 1:50 000 map are placed to about 20–50 m.'}
+      </p>
+      {privacy}
     </div>
   );
 }
