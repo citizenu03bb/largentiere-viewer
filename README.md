@@ -78,7 +78,13 @@ Each question goes through three steps:
    substances; district or whole department) and a short legend search
    phrase. Its output is constrained by a JSON schema, and explicit depth
    phrases such as "deeper than 500 m" are parsed in code, because the
-   model sometimes swaps minimum and maximum.
+   model sometimes swaps minimum and maximum. Other fields the question's
+   own words settle are also fixed in code: "Ardèche" means the whole
+   department, a site-kind or borehole-purpose filter is kept only when the
+   question names one, a list of every allowed value means "any", and a
+   question naming a substance or a rock is never refused as off-topic.
+   With these rules the smaller Gemma 4 E2B plans 9 of 10 test questions
+   correctly, with or without the schema (`ask/scripts/compare_models.py`).
 2. **Evidence.** Python runs the filters, searches the 316 legend texts by
    embedding (`embeddinggemma`, multilingual), and counts, from the
    geology polygons, which formations the matching mineral sites lie on and

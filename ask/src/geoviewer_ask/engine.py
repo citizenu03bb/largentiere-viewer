@@ -49,6 +49,30 @@ FAVOURABILITY_WORDS = re.compile(
     r"favou?rab|favorab|prospectiv|\brank|\bclass[ée]|\bscore|this (cell|area|zone|spot)|cette (maille|zone)", re.I
 )
 
+# Plan rules applied in code, after the model (a small model like Gemma 4 E2B gets these wrong):
+# the area follows the question's words, and kind or purpose filters are kept only when the
+# question names a kind or a purpose; a list of every allowed value means "any".
+WHOLE_DEPARTMENT = re.compile(r"ard[eè]che|whole department|tout le département|\bdepartment\b|\bdépartement\b", re.I)
+DISTRICT_WORDS = re.compile(r"largenti[eè]re|district|around|near|autour|près|pres\b", re.I)
+KIND_WORDS = re.compile(
+    r"vein|filon|stockwerk|stockwork|stratiform|indice|showing|placer|alluvi|\bmines?\b|working|travaux|puits|shaft|gîte|gite",
+    re.I,
+)
+PURPOSE_WORDS = re.compile(
+    r"metal|métal|\bore\b|minerai|minérali|minerali|lead|zinc|silver|plomb|\bargent\b|exploration|water|\beau|aquifer|hydro|"
+    r"geotherm|géotherm|geotech|géotech|geolog|géolog|survey|scientif|research|recherche",
+    re.I,
+)
+# Words that make a question about this map whatever the plan says (both models refused
+# "Are there any gold occurrences in Ardèche?" as off-topic).
+MAP_WORDS = re.compile(
+    r"borehole|sondage|forage|\bwells?\b|\bpuits\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\bmines?\b|"
+    r"\bgold\b|[ld]['’]or\b|lead|plomb|zinc|silver|\bargent\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|"
+    r"trias|jurass|granite|gneiss|geolog|géolog",
+    re.I,
+)
+FENCED_JSON = re.compile(r"\{.*\}", re.S)
+
 _list = lambda values: {"type": "array", "items": {"type": "string", "enum": values}}  # noqa: E731
 _depth = {"type": ["number", "null"]}
 PLAN_SCHEMA = {
@@ -134,7 +158,9 @@ class Plan:
     def parse(cls, raw: str, question: str) -> Plan:
         """Parse the model's plan; on malformed output fall back to a legend search."""
         try:
-            d = json.loads(raw)
+            # Without constrained decoding, models often wrap the JSON in ``` fences or add a sentence.
+            m = FENCED_JSON.search(raw)
+            d = json.loads(m.group(0) if m else raw)
             plan = cls(
                 about_map=bool(d.get("about_map", True)),
                 area="ardeche" if d.get("area") == "ardeche" else "district",
@@ -151,7 +177,8 @@ class Plan:
 def _clean_filter(d: dict, allowed: dict[str, list[str]]) -> dict:
     out: dict = {"include": bool(d.get("include"))}
     for key, values in allowed.items():
-        out[key] = list(dict.fromkeys(v for v in d.get(key) or [] if v in values))
+        kept = list(dict.fromkeys(v for v in d.get(key) or [] if v in values))
+        out[key] = [] if len(kept) == len(values) else kept  # every value listed means "any"
     for key in ("min_depth", "max_depth"):
         if isinstance(d.get(key), (int, float)) and d[key] >= 0:
             out[key] = float(d[key])
@@ -226,7 +253,8 @@ class AskEngine:
     def ask(self, question: str, cell: tuple[float, float] | None = None) -> dict:
         """Answer `question`; `cell` is the (lon, lat) of the cell selected on the favourability layer, if any."""
         t0 = time.monotonic()
-        plan = apply_depth_phrases(Plan.parse(self.llm.chat(PLAN_SYSTEM, f"Question: {question}", PLAN_SCHEMA), question), question)
+        raw_plan = self.llm.chat(PLAN_SYSTEM, f"Question: {question}", PLAN_SCHEMA)
+        plan = apply_question_rules(apply_depth_phrases(Plan.parse(raw_plan, question), question), question)
         if FAVOURABILITY_WORDS.search(question):
             plan.favourability = plan.about_map = True
         t_plan = time.monotonic() - t0
@@ -414,6 +442,19 @@ def apply_depth_phrases(plan: Plan, question: str) -> Plan:
     if hi:
         f["max_depth"] = _metres(hi.group(1))
     plan.boreholes = f
+    return plan
+
+
+def apply_question_rules(plan: Plan, question: str) -> Plan:
+    """Fix plan fields that the question's own words settle (see WHOLE_DEPARTMENT and the rest)."""
+    if MAP_WORDS.search(question) or plan.sites.get("include") or plan.boreholes.get("include"):
+        plan.about_map = True
+    if WHOLE_DEPARTMENT.search(question) and not DISTRICT_WORDS.search(question):
+        plan.area = "ardeche"
+    if not KIND_WORDS.search(question) and plan.sites.get("kinds"):
+        plan.sites = {**plan.sites, "kinds": []}
+    if not PURPOSE_WORDS.search(question) and plan.boreholes.get("purposes"):
+        plan.boreholes = {**plan.boreholes, "purposes": []}
     return plan
 
 

@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from shapely.geometry import box
 
-from geoviewer_ask.engine import AskEngine, apply_depth_phrases, LegendIndex, Plan, filter_boreholes, filter_sites, validate_citations
+from geoviewer_ask.engine import PURPOSES, SUBSTANCES, AskEngine, apply_depth_phrases, apply_question_rules, LegendIndex, Plan, filter_boreholes, filter_sites, validate_citations
 from geoviewer_ask.mapdata import MapData
 from geoviewer_ask.server import create_app
 
@@ -256,3 +256,44 @@ def test_distance_phrase_matches_the_panel():
     assert distance_phrase(1000, 0) == "more than 1 km"
     assert distance_phrase(1000, 0.99) == "less than 0.1 km"
     assert distance_phrase(3000, 0.7) == "about 0.9 km"
+
+
+def test_plan_parse_reads_fenced_json():
+    raw = 'Here is the plan:\n```json\n{"about_map": true, "area": "ardeche", "legend_query": null,\n "sites": {"include": true, "kinds": [], "substances": ["Ba"]}}\n```'
+    plan = Plan.parse(raw, "q")
+    assert plan.area == "ardeche" and plan.sites["substances"] == ["Ba"] and plan.legend_query is None
+
+
+def test_every_allowed_value_means_any():
+    plan = Plan.parse(json.dumps({"boreholes": {"include": True, "purposes": PURPOSES, "substances": SUBSTANCES, "min_depth": 500}}), "q")
+    assert plan.boreholes == {"include": True, "purposes": [], "substances": [], "min_depth": 500.0}
+
+
+@pytest.mark.parametrize(
+    "question, area, kinds, purposes",
+    [
+        ("Où trouve-t-on de la barytine en Ardèche ?", "ardeche", [], []),
+        ("Barite veins in Ardèche", "ardeche", ["occurrence"], []),
+        ("Which rocks host the lead-zinc mineralisation around Largentière?", "district", [], ["geology"]),
+        ("Quels sites de fluorine trouve-t-on dans le district ?", "district", [], []),
+        ("Old mines near Largentière, Ardèche", "district", ["occurrence"], []),
+        ("Which boreholes are deeper than 500 m, and why were they drilled?", "district", [], []),
+        ("Boreholes drilled for water", "district", [], ["geology"]),
+    ],
+)
+def test_question_rules(question, area, kinds, purposes):
+    plan = Plan(
+        area="district",
+        sites={"include": True, "kinds": ["occurrence"], "substances": []},
+        boreholes={"include": True, "purposes": ["geology"], "substances": []},
+    )
+    plan = apply_question_rules(plan, question)
+    assert (plan.area, plan.sites["kinds"], plan.boreholes["purposes"]) == (area, kinds, purposes)
+
+
+@pytest.mark.parametrize(
+    "question, about",
+    [("Are there any gold occurrences in Ardèche?", True), ("Y a-t-il de l'or en Ardèche ?", True), ("What is the capital of France?", False), ("Is Paris or Lyon bigger?", False)],
+)
+def test_map_words_keep_the_question_on_the_map(question, about):
+    assert apply_question_rules(Plan(about_map=False), question).about_map is about
