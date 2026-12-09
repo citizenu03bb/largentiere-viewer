@@ -65,9 +65,23 @@ paths from collar to depth.
 
 ## Ask the map
 
-`ask/` is a small FastAPI service. The web app shows the "Ask the map" panel
-only when it answers on `/api`, so the static build works without it. It needs
-a local model, so it is not part of the live map: run it locally (below).
+The same engine runs in two places:
+
+- **In the browser (the live map).** Visitors with WebGPU can opt in to a
+  3.7 GB download of Gemma 4 E2B, stored in the browser (OPFS) for later
+  visits; questions never leave their computer. The model runs in a Web
+  Worker. `web/src/ask/` is a TypeScript port of the Python engine. It reads
+  the prompts, value lists and patterns from `spec.json`, which the Python
+  engine writes (`uv run python -m geoviewer_ask.spec`; a test fails when it
+  is stale). Its tests check it against the Python engine's intermediate
+  results, and the evidence text comes out byte for byte
+  (`cd web && npx vitest run`). Host formations and district areas come
+  precomputed from the pipeline (`ask_index.json`). See
+  [docs/spike-browser-llm.md](docs/spike-browser-llm.md) for what it takes to
+  fit a 6 GB GPU.
+- **On a local server.** `ask/` is a small FastAPI service using Ollama
+  (Gemma 4 E4B by default). When it answers on `/api` (development), the
+  panel uses it instead.
 
 ![Ask the map: answer with cited formations and boreholes highlighted](docs/screenshots/ask-the-map.webp)
 
@@ -82,11 +96,15 @@ Each question goes through three steps:
    own words settle are also fixed in code: "Ardèche" means the whole
    department, a site-kind or borehole-purpose filter is kept only when the
    question names one, a list of every allowed value means "any", and a
-   question naming a substance or a rock is never refused as off-topic.
+   question naming a substance or a rock is never refused as off-topic;
+   likewise substance filters need a named substance, and a list of every
+   borehole or site needs the question to name boreholes or sites.
    With these rules the smaller Gemma 4 E2B plans 9 of 10 test questions
    correctly, with or without the schema (`ask/scripts/compare_models.py`).
-2. **Evidence.** Python runs the filters, searches the 316 legend texts by
-   embedding (`embeddinggemma`, multilingual), and counts, from the
+2. **Evidence.** Code runs the filters, searches the 316 legend texts
+   (the server by embedding with `embeddinggemma`; the browser by keywords,
+   BM25 with a small English-to-French geology glossary, so it needs no
+   second model), and counts, from the
    geology polygons, which formations the matching mineral sites lie on and
    which the matching boreholes start in. Only 13 legend texts mention
    mineralisation, so these counts, not the legend wording, are what answer
@@ -109,7 +127,7 @@ the app always adds two fixed notes under them: the score is a hand-weighted
 ranking, not a probability of ore, and its fault layer mostly measures
 faults younger than the ore. The notes come from code, not from the model.
 
-Tests use a fake model (`cd ask && uv run pytest`).
+Tests use a fake model (`cd ask && uv run pytest`; `cd web && npx vitest run`).
 
 ## Limits
 

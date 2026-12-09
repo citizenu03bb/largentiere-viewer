@@ -66,6 +66,7 @@ jobs:
         run: |
           npm ci
           npx tsc -b
+          npx vitest run
           npx vite build --base=/${{ github.event.repository.name }}/
 
       - uses: actions/upload-pages-artifact@v3

@@ -436,7 +436,7 @@ export default function App() {
           result={answer}
           onResult={showAnswer}
           onPick={pick}
-          cell={visible.favourability && selection?.type === 'cell' ? { lon: selection.lon, lat: selection.lat } : null}
+          cell={visible.favourability && selection?.type === 'cell' ? { lon: selection.lon, lat: selection.lat, cell: selection.cell } : null}
         />
 
         <section>

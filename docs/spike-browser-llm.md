@@ -100,16 +100,31 @@ word, and the 10 plans are identical to the GPU-embedding plans of
 
 It works, now also on a 6 GB GPU next to the 3D map: download once
 (3.65 GB), 6 s to start, 15–30 s per question, plans as good as Ollama
-E2B's thanks to the code rules. Before going public:
+E2B's thanks to the code rules.
 
-1. done: OPFS cache (the Cache API cannot hold the weights);
-2. done: embeddings in JS, so the model takes about 3 GB of GPU memory;
-3. the opt-in offered only with WebGPU, with the download size, and a
-   timeout plus "reload to retry" if the GPU is lost;
-4. the `q4f16` offsets, for GPUs with f16 (smaller decoder, 1.52 GB);
-5. the engine ported to TypeScript (filters, rules, evidence, citation
-   check) and a legend search without `embeddinggemma`, or with it in the
-   browser too (another download), and the model moved to a worker so
-   the map stays smooth while it runs.
+## Follow-up (2026-12-09): on the map
 
-Item 5 is the larger part, 1–2 days; items 3–4 about half a day.
+The engine is ported to TypeScript (`web/src/ask/`) and the map's "Ask the
+map" panel offers the model as an opt-in where WebGPU is available:
+
+- prompts, lists and patterns come from the Python engine (`spec.json`), and
+  tests replay the Python engine's plans, evidence, citation checks and
+  results (`fixtures.json`): identical text on all 10 evidence cases,
+  including a selected favourability cell;
+- the legend search is BM25 over the legend with a small geology glossary,
+  instead of `embeddinggemma`. On 28 queries it shares only 19 of 112
+  formations with the embedding search, but the embedding search is often
+  wrong itself: it returns granites for "Muschelkalk", alluvium for "oldest
+  rocks", sands for "sandstone". The keyword search finds the right rocks
+  where the words exist, and nothing rather than random formations
+  otherwise;
+- the model runs in a Web Worker, with a 2-minute timeout that restarts it
+  if the GPU is lost; it reloads by itself from OPFS on later visits once
+  the visitor has opted in;
+- a new plan rule from testing on the map: an unfiltered list of every
+  borehole or site is kept only when the question names boreholes or
+  sites (E2B included all 347 boreholes for "why does the selected cell
+  rank where it does?").
+
+Not done: the `q4f16` file layout (every GPU uses `q4`, 1.86 GB decoder);
+a check on other GPUs and browsers; the spike page stays as the benchmark.

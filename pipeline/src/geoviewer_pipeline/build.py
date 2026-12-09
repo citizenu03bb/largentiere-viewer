@@ -16,6 +16,7 @@ from pathlib import Path
 
 import geopandas as gpd
 
+from .ask_index import write_ask_index
 from .boreholes import SNAPSHOT as BOREHOLES_SNAPSHOT, build_boreholes
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -226,6 +227,8 @@ def main(argv: list[str] | None = None) -> None:
     }
     (args.out / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     print(f"legend entries {len(legend)}; bounds {bounds}")
+    ask_index = write_ask_index(args.out)
+    print(f"ask index      {ask_index.stat().st_size / 1e3:6.1f} kB")
 
 
 if __name__ == "__main__":

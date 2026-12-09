@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { askInBrowser, type SelectedCell } from './ask/browserAsk';
+import { BrowserModel, checkSupport } from './ask/browserModel';
+import { MODEL_BYTES, modelCached, removeModel } from './ask/opfs';
 import { BOREHOLE_STYLE, SITE_STYLE, type Borehole, type LegendEntry, type SiteFeature } from './data';
 
 export type AskResult = {
@@ -38,49 +41,174 @@ type Props = {
   onResult: (result: AskResult | null) => void;
   onPick: (target: AskTarget) => void;
   /** The cell selected on the favourability layer, sent with the question. */
-  cell: { lon: number; lat: number } | null;
+  cell: SelectedCell | null;
 };
 
-/** Ask the map: shown only when the local question server answers on /api. */
+// Where questions go: the local Python server (development), or a model in this browser.
+type Backend =
+  | { kind: 'probing' }
+  | { kind: 'server'; model: string; favourability: boolean }
+  | { kind: 'browser'; state: 'off' | 'loading' | 'ready'; cached: boolean; loaded: number }
+  | { kind: 'unsupported'; reason: string };
+
+const OPT_IN_KEY = 'ask-browser-model'; // 'on' once the visitor has loaded the model here
+const GB = (bytes: number) => (bytes / 1e9).toFixed(1);
+
+/**
+ * Ask the map. With the local question server (/api, development) it asks that; otherwise it
+ * offers to run Gemma 4 E2B in this browser, a 3.7 GB download the visitor opts into.
+ */
 export default function Ask({ legend, boreholes, sites, result, onResult, onPick, cell }: Props) {
-  const [available, setAvailable] = useState<string | null>(null);
-  const [favourability, setFavourability] = useState(false);
+  const [backend, setBackend] = useState<Backend>({ kind: 'probing' });
   const [question, setQuestion] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<false | 'plan' | 'answer'>(false);
+  const [streamed, setStreamed] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const model = useRef<BrowserModel | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    const browser = async () => {
+      const support = await checkSupport();
+      if (cancelled) return;
+      if (!support.ok) return setBackend({ kind: 'unsupported', reason: support.reason });
+      const cached = await modelCached();
+      if (cancelled) return;
+      setBackend({ kind: 'browser', state: 'off', cached, loaded: 0 });
+      if (cached && localStorage.getItem(OPT_IN_KEY) === 'on') void loadModel();
+    };
     // The static GitHub Pages build has no question server: don't probe for one.
-    if (import.meta.env.VITE_STATIC) return;
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((h: { ok: boolean; model: string; favourability?: boolean } | null) => {
-        setAvailable(h?.ok ? h.model : null);
-        setFavourability(Boolean(h?.favourability));
-      })
-      .catch(() => setAvailable(null));
+    if (import.meta.env.VITE_STATIC) void browser();
+    else
+      fetch('/api/health')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((h: { ok: boolean; model: string; favourability?: boolean } | null) => {
+          if (cancelled) return;
+          if (h?.ok) setBackend({ kind: 'server', model: h.model, favourability: Boolean(h.favourability) });
+          else void browser();
+        })
+        .catch(() => void browser());
+    return () => {
+      cancelled = true;
+      model.current?.dispose();
+      model.current = null;
+    };
   }, []);
 
-  if (!available) return null;
+  const loadModel = async () => {
+    setError(null);
+    setBackend((b) => (b.kind === 'browser' ? { ...b, state: 'loading', loaded: 0 } : b));
+    const m = (model.current ??= new BrowserModel());
+    try {
+      await m.load((loaded) => setBackend((b) => (b.kind === 'browser' ? { ...b, loaded } : b)));
+      localStorage.setItem(OPT_IN_KEY, 'on');
+      setBackend((b) => (b.kind === 'browser' ? { ...b, state: 'ready', cached: true } : b));
+    } catch (e) {
+      model.current = null;
+      setError(`Could not load the model: ${e instanceof Error ? e.message : String(e)}`);
+      setBackend((b) => (b.kind === 'browser' ? { ...b, state: 'off' } : b));
+    }
+  };
+
+  const unloadModel = async (remove: boolean) => {
+    model.current?.dispose();
+    model.current = null;
+    localStorage.removeItem(OPT_IN_KEY);
+    if (remove) await removeModel();
+    setBackend((b) => (b.kind === 'browser' ? { ...b, state: 'off', cached: remove ? false : b.cached } : b));
+  };
+
+  if (backend.kind === 'probing') return null;
+  if (backend.kind === 'unsupported') {
+    return (
+      <section className="ask">
+        <h2>Ask the map</h2>
+        <p className="hint">Questions in plain language need a model running in the browser. {backend.reason}</p>
+      </section>
+    );
+  }
+  if (backend.kind === 'browser' && backend.state !== 'ready') {
+    const pct = Math.min(100, (backend.loaded / MODEL_BYTES) * 100);
+    return (
+      <section className="ask">
+        <h2>Ask the map <span className="badge">experimental</span></h2>
+        <p className="hint">
+          Ask about the rocks, boreholes and mineral sites in plain language. A small language model (Google's Gemma 4 E2B) runs in this
+          browser on your GPU: your questions stay on this computer. It answers only from the map data, with links to what it cites, and
+          takes about 20 s a question.
+        </p>
+        {backend.state === 'off' ? (
+          <>
+            <p className="hint">
+              {backend.cached
+                ? 'The model is already stored in this browser.'
+                : `The first use downloads ${GB(MODEL_BYTES)} GB, kept in this browser for next time.`}{' '}
+              It needs about 3 GB of free GPU memory.
+            </p>
+            <div className="buttons">
+              <button type="button" className="primary" onClick={() => void loadModel()}>
+                {backend.cached ? 'Load the model' : `Download the model (${GB(MODEL_BYTES)} GB)`}
+              </button>
+              {backend.cached && (
+                <button type="button" onClick={() => void unloadModel(true)}>
+                  Delete it
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+              <div style={{ width: `${backend.cached ? 100 : pct}%` }} />
+            </div>
+            <p className="hint">
+              {backend.cached || backend.loaded >= MODEL_BYTES * 0.99
+                ? 'Loading the model onto the GPU…'
+                : `Downloading ${GB(backend.loaded)} of ${GB(MODEL_BYTES)} GB. You can keep using the map.`}
+            </p>
+          </>
+        )}
+        {error && <p className="error">{error}</p>}
+      </section>
+    );
+  }
+
+  const favourability = backend.kind === 'server' ? backend.favourability : true;
 
   const ask = async (q: string) => {
     if (q.trim().length < 3 || busy) return;
     setQuestion(q);
-    setBusy(true);
+    setBusy('plan');
+    setStreamed('');
     setError(null);
     onResult(null);
     try {
+      if (backend.kind === 'browser') {
+        if (!model.current?.loaded) throw new Error('The model is not loaded.');
+        onResult(
+          await askInBrowser(model.current, q.trim(), legend, boreholes, sites, cell, (text) => {
+            setBusy('answer');
+            setStreamed(text);
+          }),
+        );
+        return;
+      }
       const r = await fetch('/api/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cell ? { question: q, cell } : { question: q }),
+        body: JSON.stringify(cell ? { question: q, cell: { lon: cell.lon, lat: cell.lat } } : { question: q }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `HTTP ${r.status}`);
       onResult((await r.json()) as AskResult);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      if (backend.kind === 'browser' && !model.current?.loaded) {
+        model.current = null;
+        setBackend({ ...backend, state: 'off' });
+      }
     } finally {
       setBusy(false);
+      setStreamed('');
     }
   };
 
@@ -156,12 +284,17 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
           }}
         />
         <div className="buttons">
-          <button type="submit" disabled={busy || question.trim().length < 3}>
+          <button type="submit" disabled={Boolean(busy) || question.trim().length < 3}>
             {busy ? 'Thinking…' : 'Ask'}
           </button>
           {result && (
             <button type="button" onClick={() => onResult(null)}>
               Clear
+            </button>
+          )}
+          {backend.kind === 'browser' && !busy && (
+            <button type="button" title="Free the GPU memory; the model stays stored in this browser" onClick={() => void unloadModel(false)}>
+              Unload model
             </button>
           )}
         </div>
@@ -175,7 +308,13 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
           ))}
         </div>
       )}
-      {busy && <p className="hint">A local model reads the map data; this takes about 20 s.</p>}
+      {busy && backend.kind === 'server' && <p className="hint">A local model reads the map data; this takes about 20 s.</p>}
+      {busy === 'plan' && backend.kind === 'browser' && <p className="hint">Reading the question to search the map data…</p>}
+      {busy === 'answer' && (
+        <div className="answer streaming">
+          <p>{renderAnswer(streamed)}</p>
+        </div>
+      )}
       {error && <p className="error">{error}</p>}
       {result && (
         <div className="answer">
