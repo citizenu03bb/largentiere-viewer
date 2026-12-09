@@ -13,3 +13,7 @@ __pycache__/
 
 # Derived grids and scores (rebuild with: uv run prospectivity)
 data/derived/
+
+# Audit outputs: regenerate with `bash docs/review/run_all.sh`; agent working notes stay local
+docs/review/artifacts/
+.agents/
