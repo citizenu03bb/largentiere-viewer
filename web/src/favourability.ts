@@ -9,7 +9,14 @@ export type FavourabilityMeta = {
   fault_reach_m: number;
   classes: { top: number; label: string; color: [number, number, number]; min_score: number }[];
   score_quantiles: number[]; // score at each 0.1% of map area, ascending
-  test: { sites_on_trias: number; within_trias_auc: number; within_trias_auc_ci90: [number, number] };
+  test: {
+    sites_on_trias: number; // deposits on a Trias polygon (pre-registered set A)
+    sites_in_trias_cells: number; // those whose 100 m cell is Trias: the within-Trias AUC is computed on these
+    within_trias_auc: number;
+    within_trias_auc_ci90: [number, number];
+    within_trias_auc_ci90_clustered?: [number, number]; // deposits within 5 km resampled together
+    within_trias_clusters?: number;
+  };
 };
 
 export type Evidence = { width: number; height: number; pixels: Uint8ClampedArray };
@@ -67,4 +74,13 @@ export function cellAt(meta: FavourabilityMeta, ev: Evidence, lon: number, lat: 
   const score = w.host * (trias ? 1 : 0) + w.contact * contact + w.faults * faults;
   const cls = meta.classes.find((c) => score >= c.min_score && score > 0);
   return { trias, contact, faults, score, top: topShare(score, meta.score_quantiles), className: cls?.label ?? null };
+}
+
+/** "AUC 0.74, 90% interval 0.61–0.86, or 0.64–0.88 counting deposits within 5 km of each other as 4 groups" */
+export function testInterval(test: FavourabilityMeta['test']): string {
+  const text = `AUC ${test.within_trias_auc}, 90% interval ${test.within_trias_auc_ci90.join('–')}`;
+  const clustered = test.within_trias_auc_ci90_clustered;
+  return clustered
+    ? `${text}, or ${clustered.join('–')} counting deposits within 5 km of each other as ${test.within_trias_clusters} groups`
+    : text;
 }

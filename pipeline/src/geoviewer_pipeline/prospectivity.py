@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +34,7 @@ from rasterio.warp import Resampling, calculate_default_transform, reproject
 from scipy import ndimage
 
 from .boreholes import DISTRICT_BBOX
-from .build import ROOT, build_faults, build_geology, build_mineral_sites, layer_path
+from .build import LICENCE, ROOT, build_faults, build_geology, build_mineral_sites, layer_path
 
 DEPTS = ("007", "030")
 CELL_M = 100.0
@@ -41,6 +42,8 @@ WEIGHTS = {"host": 0.5, "contact": 0.3, "faults": 0.2}
 CONTACT_REACH_M = 3000.0
 FAULT_REACH_M = 1000.0
 NEAR_TRIAS_M = 250.0
+CLUSTER_M = 5000.0  # deposits closer than this (single linkage) are not independent tests
+SOURCE = "Derived from BRGM BD Charm-50 (Ardèche 007, Gard 030): geology, faults and mineral sites"
 
 # Classes from the legend description: notations are ambiguous (`M` is both
 # migmatite and Quaternary beach ridges), the descriptions are not.
@@ -212,6 +215,55 @@ def compare(per_site_model: np.ndarray, per_site_base: np.ndarray, n_boot: int =
     }
 
 
+def spatial_clusters(xy: np.ndarray, radius: float = CLUSTER_M) -> np.ndarray:
+    """Cluster id per point: points linked by steps of at most `radius` (single linkage),
+    numbered in order of first appearance."""
+    labels = np.full(len(xy), -1, dtype=int)
+    next_id = 0
+    for i in range(len(xy)):
+        if labels[i] != -1:
+            continue
+        labels[i] = next_id
+        queue = deque([i])
+        while queue:
+            u = queue.popleft()
+            near = np.hypot(xy[:, 0] - xy[u, 0], xy[:, 1] - xy[u, 1]) <= radius
+            for v in np.flatnonzero(near & (labels == -1)):
+                labels[v] = next_id
+                queue.append(int(v))
+        next_id += 1
+    return labels
+
+
+def cluster_compare(
+    per_site_model: np.ndarray, per_site_base: np.ndarray, clusters: np.ndarray, n_boot: int = 10000, seed: int = 0
+) -> dict:
+    """`compare` with whole spatial clusters resampled instead of sites, and the
+    difference with each cluster left out in turn (leave-one-cluster-out)."""
+    ids = np.unique(clusters)
+    model_parts = [per_site_model[clusters == c] for c in ids]
+    base_parts = [per_site_base[clusters == c] for c in ids]
+    rng = np.random.default_rng(seed)
+    diff, model_mean = np.empty(n_boot), np.empty(n_boot)
+    for b in range(n_boot):
+        draw = rng.integers(0, ids.size, size=ids.size)
+        m = np.concatenate([model_parts[j] for j in draw])
+        model_mean[b], diff[b] = m.mean(), m.mean() - np.concatenate([base_parts[j] for j in draw]).mean()
+    lo, hi = np.quantile(diff, [0.05, 0.95])
+    loco = [
+        float(per_site_model[clusters != c].mean() - per_site_base[clusters != c].mean()) for c in ids if (clusters != c).any()
+    ]
+    return {
+        "clusters": int(ids.size),
+        "cluster_sizes": [int((clusters == c).sum()) for c in ids],
+        "ci90": [float(lo), float(hi)],
+        "p_difference_le_0": float((diff <= 0).mean()),
+        "model_beats_baseline": bool(lo > 0),
+        "model_ci90": [float(q) for q in np.quantile(model_mean, [0.05, 0.95])],
+        "leave_one_cluster_out_difference": [min(loco), max(loco)] if loco else None,
+    }
+
+
 # Web layer: classes by share of map area ranked at or above the cell, as in the
 # success-rate test. Cells below the last class stay transparent.
 WEB_CLASSES = [
@@ -224,17 +276,32 @@ WEB_DEPT = "007"  # the app shows the Ardèche map; the score itself uses both d
 FORMATION_MIN_CELLS = 20  # 0.2 km²: smaller slivers make noisy shares
 
 
-def class_image(score: np.ndarray, on_map: np.ndarray, show: np.ndarray) -> tuple[np.ndarray, list[float]]:
-    """RGBA image of the area classes, and the score thresholds that start each class."""
+def class_thresholds(score: np.ndarray, on_map: np.ndarray) -> list[float]:
+    """Score that starts each class: the quantile of the map's scores at 1 - top."""
     values = score[on_map]
-    thresholds = [float(np.quantile(values, 1 - top)) for top, _, _ in WEB_CLASSES]
-    rgba = np.zeros(score.shape + (4,), np.uint8)
+    return [float(np.quantile(values, 1 - top)) for top, _, _ in WEB_CLASSES]
+
+
+def evidence_score(evidence: np.ndarray, weights: dict[str, float] = WEIGHTS) -> np.ndarray:
+    """Score of each pixel of a packed evidence image, as the app computes it
+    (web/src/favourability.ts cellAt, ask favourability.py cell_at): same 8-bit
+    memberships, same operations in the same order, in float64 like JavaScript."""
+    r, g, b = (evidence[..., i].astype(np.float64) for i in range(3))
+    return weights["host"] * (r == 255) + weights["contact"] * (g / 255) + weights["faults"] * (b / 255)
+
+
+def class_image(evidence: np.ndarray, thresholds: list[float]) -> np.ndarray:
+    """RGBA image of the area classes, painted from the packed evidence image itself,
+    so every pixel's colour is the class the "why this cell" panel reports for it."""
+    score = evidence_score(evidence)
+    on = evidence[..., 0] != 0
+    rgba = np.zeros(evidence.shape[:2] + (4,), np.uint8)
     # paint from the widest class to the narrowest, so the top classes win
     for threshold, (_, _, color) in reversed(list(zip(thresholds, WEB_CLASSES))):
-        cells = show & (score >= threshold) & (score > 0)
+        cells = on & (score >= threshold) & (score > 0)
         rgba[cells, :3] = color
         rgba[cells, 3] = WEB_ALPHA
-    return rgba, thresholds
+    return rgba
 
 
 def evidence_image(ev: Evidence, show: np.ndarray) -> np.ndarray:
@@ -312,15 +379,17 @@ def export_web(
     show = features.rasterize(
         ((g, 1) for g in dept_units.geometry), out_shape=ev.grid.shape, transform=ev.grid.transform, fill=0, dtype="uint8"
     ).astype(bool)
-    classes, thresholds = class_image(score, ev.on_map, show)
-    images, bounds = to_web_mercator(
-        {"favourability": classes, "evidence": evidence_image(ev, show)}, ev.grid, tuple(dept_units.total_bounds)
-    )
+    thresholds = class_thresholds(score, ev.on_map)
+    images, bounds = to_web_mercator({"evidence": evidence_image(ev, show)}, ev.grid, tuple(dept_units.total_bounds))
+    # The colour image is drawn from the reprojected evidence, pixel for pixel.
+    images["favourability"] = np.moveaxis(class_image(np.moveaxis(images["evidence"], 0, -1), thresholds), -1, 0)
     web.mkdir(parents=True, exist_ok=True)
     for name, bands in images.items():
         write_png(web / f"{name}.png", bands)
     levels = np.linspace(0, 1, 1001)
     meta = {
+        "source": SOURCE,
+        "licence": LICENCE,
         "bounds": bounds,
         "weights": WEIGHTS,
         "contact_reach_m": CONTACT_REACH_M,
@@ -332,9 +401,17 @@ def export_web(
         # score at each 0.1% of map area (Ardèche + Gard), to tell a clicked cell's rank
         "score_quantiles": [round(float(q), 5) for q in np.quantile(score[ev.on_map], levels)],
         "test": {
+            # Set A: deposits on a Trias polygon. The within-Trias AUC is computed on those whose
+            # 100 m cell is Trias too (one Gard deposit sits on a sliver too thin to fill a cell).
             "sites_on_trias": report["tests"]["A_on_trias"]["sites"],
+            "sites_in_trias_cells": report["post_hoc"]["sites_in_trias_cells"],
             "within_trias_auc": round(report["post_hoc"]["within_trias_auc"]["model"], 2),
             "within_trias_auc_ci90": [round(x, 2) for x in report["post_hoc"]["within_trias_auc_model_ci90"]],
+            # the same interval when deposits within 5 km of each other are resampled together
+            "within_trias_auc_ci90_clustered": [
+                round(x, 2) for x in report["post_hoc"]["clustered_5km"]["within_trias"]["model_ci90"]
+            ],
+            "within_trias_clusters": report["post_hoc"]["clustered_5km"]["within_trias"]["clusters"],
         },
     }
     if legend_codes is not None:
@@ -378,7 +455,30 @@ def run(raw: Path, out: Path, web: Path | None = None) -> dict:
         },
         "A_without_off_raster_sites": compare(model[a_mask & in_trias], base[a_mask & in_trias]),
     }
+    # Added with the 2026-12 audit (post hoc): nearby deposits are not independent, so the same
+    # tests with 5 km clusters resampled as wholes, and the spread when one cluster is left out.
+    xy = np.column_stack([sites.geometry.x.to_numpy(), sites.geometry.y.to_numpy()])
+    clustered = {
+        name: cluster_compare(model[m], base[m], spatial_clusters(xy[m]))
+        for name, m in {
+            "A_on_trias": a_mask,
+            "B_within_250m": sets["B_within_250m"].to_numpy(),
+            "A_without_off_raster_sites": a_mask & in_trias,
+        }.items()
+    }
+    # Within the Trias the baseline is a random cell: 0.5 for every site.
+    clustered["within_trias"] = cluster_compare(
+        within["model"], np.full_like(within["model"], 0.5), spatial_clusters(xy[in_trias])
+    )
+    post_hoc["clustered_5km"] = clustered
+    off_raster = sites[a_mask & ~in_trias]
+    post_hoc["off_raster_sites"] = [
+        {"dept": r.dept, "kind": r.kind, "substances": r.substances, "x": round(r.geometry.x, 1), "y": round(r.geometry.y, 1)}
+        for r in off_raster.itertuples()
+    ]
     report = {
+        "source": SOURCE,
+        "licence": LICENCE,
         "weights": WEIGHTS,
         "grid": {"cell_m": grid.cell, "shape": list(grid.shape), "cells_on_map": int(ev.on_map.sum())},
         "trias_share_of_map": float(ev.host[ev.on_map].mean()),

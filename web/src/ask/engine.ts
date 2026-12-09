@@ -64,7 +64,7 @@ export type FavMeta = {
   weights: { host: number; contact: number; faults: number };
   contact_reach_m: number;
   fault_reach_m: number;
-  test: { sites_on_trias: number; within_trias_auc: number; within_trias_auc_ci90: [number, number] };
+  test: { sites_on_trias: number; sites_in_trias_cells: number; within_trias_auc: number; within_trias_auc_ci90: [number, number] };
   formations?: Record<string, RankedFormation[]>;
 };
 /** A favourability cell, as favourability.cellAt gives it, plus where it is and the formation there. */
@@ -271,7 +271,7 @@ function favourabilityLines(data: AskData, plan: Plan, cell: PickedCell | null):
       `${pyFloat(w.host)} x on a Triassic formation + ${pyFloat(w.contact)} x nearness to the basement-cover contact ` +
       `(zero beyond ${pyG(m.contact_reach_m / 1000)} km) + ${pyFloat(w.faults)} x nearness to a mapped fault (zero beyond ` +
       `${pyG(m.fault_reach_m / 1000)} km), so scores run from 0 to 1. The weights were set by hand before testing. ` +
-      `Test: among Triassic cells, the ${test.sites_on_trias} known deposits rank above a random cell ` +
+      `Test: among Triassic cells, the ${test.sites_in_trias_cells} known deposits rank above a random cell ` +
       `(AUC ${pyFloat(test.within_trias_auc)}, 90% interval ${pyFloat(test.within_trias_auc_ci90[0])}-${pyFloat(test.within_trias_auc_ci90[1])}); ` +
       'being on the Trias does most of the work. Caveat: BRGM (1977) puts the ore control on NW-SE faults, ' +
       'barely shown on the 1:50 000 map, so the fault layer mostly measures large NE-SW faults younger than the ore. ' +

@@ -62,10 +62,14 @@ read; the report was checked afterwards:
   NE-SW faults (Chassiers, Malet) are mostly post-Bathonian (p. 144). Rich ore
   sits where structures intersect (p. 144). This contradicts the model's
   equal weighting of fault directions. But the 1:50 000 map barely shows the
-  NW-SE set: within 5 km of the Largentière sites it has 6 km of NW-SE faults
-  against 59 km NE-SW, and four of the six sites lie 4.7–6 km from the nearest
-  mapped NW-SE fault. A NW-SE weighting would rest on an almost empty layer, so
-  the model was not revised. Read the fault layer as distance to the large,
+  NW-SE set around the mines: within 5 km of the four Largentière sites it has
+  0.3 km of NW-SE faults against 63 km NE-SW, and the nearest mapped NW-SE
+  fault is 4.7–6 km from them (2.1–4 km if direction is taken per segment
+  rather than from a fault's two ends). Around all six Ardèche sites it is
+  38 km against 120 km, most of the NW-SE length near the site by Aubenas.
+  (An earlier version said "6 km against 59 km": the 6 km was the mean per
+  site, not the length within 5 km of the sites.) A NW-SE weighting would
+  rest on an almost empty layer, so the model was not revised. Read the fault layer as distance to the large,
   mostly younger NE-SW faults, not to the ore-controlling faults BRGM describes.
 - Not read: Fogliérini, Samama & Rey 1980, *Mémoire du BRGM* 112 (print only).
 - No source gives the 3 km and 1 km reaches: they are assumptions.
@@ -85,9 +89,12 @@ above zero.
 
 Both pass, but the headline numbers overstate the gain:
 
-- **Set A:** most of the gain comes from one Gard site. Its point lies on a thin
-  Triassic polygon, but its 100 m cell takes the class of a neighbouring unit,
-  so the baseline gives it 0.49.
+- **Set A:** most of the gain comes from one Gard site, a stratiform Pb-Zn
+  deposit on a thin `t5-6` Triassic polygon (Lambert-93 745 111, 6 306 649).
+  Its point is on the Trias, but its 100 m cell takes the class of a
+  neighbouring unit, so the baseline gives it 0.49. Without it the gain falls
+  from +0.043 to +0.007: that one site accounts for about 85% of Set A's gain.
+  The within-Trias rank below is therefore computed on the other 8.
 - **Set B:** the comparison favours the model by construction. These sites are
   off the Trias by definition, so the baseline cannot score them, while any
   proximity layer can.
@@ -103,18 +110,43 @@ The tests below were not fixed in advance, and are reported as such:
 | … contact layer alone / faults layer alone | 0.70 / 0.64 |
 | … Ardèche sites (6) / Gard sites (2) | 0.70 / 0.87 |
 
+Added after the code audit of December 2026: the deposits are clustered, so the
+intervals above (sites resampled one by one) are too narrow in principle. The
+same tests, resampling whole groups of deposits that lie within 5 km of each
+other (single linkage), and the range of the result when each group is left
+out in turn:
+
+| Check | Groups (sizes) | 90% interval, groups resampled | Leaving one group out |
+|---|---|---|---|
+| Set A difference | 5 (1, 4, 1, 1, 2) | +0.005 to +0.136 | +0.007 to +0.073 |
+| Set B difference | 8 | +0.070 to +0.362 | +0.150 to +0.275 |
+| Set A without the off-raster site | 4 (1, 4, 1, 2) | +0.004 to +0.010 | +0.005 to +0.008 |
+| Rank among Triassic cells | 4 (1, 4, 1, 2) | 0.64 to 0.88 (≤ 0.5 in 0.4% of resamples) | 0.70 to 0.79 |
+
+All stay above zero (or above 0.5), and leaving out the four-site Largentière
+group does not remove the signal. With 4 to 8 groups, though, these intervals
+are rough themselves: read them as "positive, size uncertain".
+
+The same audit split two layers, outside the pipeline and also post hoc (007
+and 030, within the Trias, 0.5 = random): observed faults alone rank the
+deposits at 0.66 and inferred faults at 0.33, below random, so the dashed
+faults add noise; the contact with crystalline basement alone ranks them at
+0.74 and the contact with Permo-Carboniferous basement at 0.59. The model
+keeps all faults and all basement, as fixed in advance.
+
 **Reading:** on the whole map, "be on the Trias" does almost all the work. The
 Trias covers 2.7% of the map, and the deposits sit on it. Within the Trias, the
 contact and fault layers move the deposits into roughly the top quarter of
 Triassic cells instead of the middle. That is a real but modest signal from 8
-sites. Six of them are a few kilometres apart around Largentière, so the
-interval is optimistic. The two Gard sites, outside the district, also score
+sites. Six of them are a few kilometres apart around Largentière, so they are
+closer to 4 independent tests than 8 (see the grouped intervals above). The two Gard sites, outside the district, also score
 above random, which is encouraging but weak.
 
 ## Limits
 
-- 8 to 14 test sites, spatially clustered. The bootstrap treats them as
-  independent, which they are not.
+- 8 to 14 test sites, spatially clustered. The pre-registered bootstrap
+  treats them as independent, which they are not; the grouped check above
+  corrects for that, but with only 4 to 8 groups.
 - Mapped faults are biased toward mined areas, which flatters the fault layer.
 - Deposits are recorded as surface points. Ore at depth under younger cover is
   not represented.
@@ -130,8 +162,10 @@ uv run prospectivity   # writes data/derived/evidence.npz and prospectivity.json
 
 It also writes the app's layer to `web/public/data/`:
 - `favourability.png`: the top 10% of the map in three classes, reprojected to Web Mercator and cut to Ardèche.
+  It is drawn from `evidence.png` pixel by pixel, with the same 8-bit layers and the same arithmetic as the
+  app, so a cell's colour always matches the class the "why this cell" panel gives it.
 - `evidence.png`: the three layers packed in its colour channels, read by the "why this cell" panel.
-- `favourability.json`: bounds, weights, class thresholds and score quantiles.
+- `favourability.json`: bounds, weights, class thresholds, score quantiles and the test summary, with its source and licence.
 
 The question service (`ask/`) reads `favourability.json` and `evidence.png` too, so
 it can explain a formation's or a selected cell's rank with the same numbers.

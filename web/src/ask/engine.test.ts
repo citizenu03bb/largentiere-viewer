@@ -206,4 +206,22 @@ describe('audit regressions', () => {
   it('never gives a negative top share (L4)', () => {
     expect(topShare(1.5, [0, 0.5, 0.99])).toBe(0);
   });
+
+  it('words the model test with the deposits in Trias cells, not those on Trias polygons (M5)', () => {
+    const data: AskData = {
+      legend: new Map([[2, { notation: 'j1', description: 'Calcaires du Lias' }]]),
+      boreholes: [], sites: [], districtArea: new Map(), districtBounds: new Map(), search: () => [2],
+      fav: {
+        weights: { host: 0.5, contact: 0.3, faults: 0.2 }, contact_reach_m: 3000, fault_reach_m: 1000,
+        test: { sites_on_trias: 9, sites_in_trias_cells: 8, within_trias_auc: 0.74, within_trias_auc_ci90: [0.61, 0.86] },
+      },
+    };
+    const plan: Plan = {
+      about_map: true, area: 'district', legend_query: null, favourability: true,
+      boreholes: { include: false }, sites: { include: false },
+    };
+    const text = gather(data, 'How good is the model?', plan).text;
+    expect(text).toContain('the 8 known deposits rank above a random cell');
+    expect(text).not.toContain('the 9 known deposits');
+  });
 });

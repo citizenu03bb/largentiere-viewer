@@ -247,7 +247,7 @@ def make_fav():
         "contact_reach_m": 3000.0,
         "fault_reach_m": 1000.0,
         "score_quantiles": [round(i / 1000, 3) for i in range(1001)],
-        "test": {"sites_on_trias": 9, "within_trias_auc": 0.74, "within_trias_auc_ci90": [0.61, 0.86]},
+        "test": {"sites_on_trias": 9, "sites_in_trias_cells": 8, "within_trias_auc": 0.74, "within_trias_auc_ci90": [0.61, 0.86]},
         "formations": {"district": [{"legend_code": 1, "km2": 10.0, "mean_score": 0.9, "share_top1": 0.5, "share_top3": 1.0, "share_top10": 1.0}]},
     }
     return Favourability(meta, evidence)
@@ -261,6 +261,15 @@ def test_cell_lookup_matches_the_app_encoding():
     east = fav.cell_at(4.40, 44.50)
     assert not east.trias and east.score == pytest.approx(0.2)
     assert fav.cell_at(5.0, 44.50) is None
+
+
+def test_model_line_counts_the_deposits_in_trias_cells_not_those_on_trias_polygons(data):
+    llm = FakeLLM([plan_json(), "Ranked by the model [M-model]."])
+    engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=Path(tempfile.mkdtemp())), fav=make_fav())
+    engine.ask("Why does this cell rank high?", cell=(4.20, 44.50))
+    evidence = llm.prompts[-1]
+    assert "the 8 known deposits rank above a random cell" in evidence
+    assert "the 9 known deposits" not in evidence
 
 
 def test_favourability_question_cites_model_cell_and_formation(data):
