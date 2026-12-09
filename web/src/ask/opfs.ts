@@ -30,15 +30,22 @@ export const opfsCache = {
     const writable = await (await dir.getFileHandle(tmp, { create: true })).createWritable();
     const total = Number(response.headers.get('content-length') ?? 0);
     let loaded = 0;
-    const reader = response.body!.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      await writable.write(value);
-      loaded += value.length;
-      progress?.({ progress: total ? (loaded / total) * 100 : 0, loaded, total });
+    try {
+      const reader = response.body!.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await writable.write(value);
+        loaded += value.length;
+        progress?.({ progress: total ? (loaded / total) * 100 : 0, loaded, total });
+      }
+      await writable.close();
+    } catch (e) {
+      // Release the file and drop the partial download; the next load starts it again.
+      await writable.abort().catch(() => undefined);
+      await dir.removeEntry(tmp).catch(() => undefined);
+      throw e;
     }
-    await writable.close();
     // Rename only once complete, so a broken download is never taken for a cached file.
     // (move() is in Chromium, not yet in the TS DOM types.)
     await ((await dir.getFileHandle(tmp)) as FileSystemFileHandle & { move(name: string): Promise<void> }).move(opfsName(req));

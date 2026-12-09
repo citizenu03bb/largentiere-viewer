@@ -59,6 +59,12 @@ jobs:
           uv run build-layers
           uv run prospectivity
 
+      # Includes the check that web/src/ask/spec.json matches the Python engine, so the
+      # browser's port of the engine cannot drift from it unnoticed. Uses a fake model.
+      - name: Ask engine tests
+        working-directory: ask
+        run: uv run pytest -q
+
       - name: Build the app
         working-directory: web
         env:

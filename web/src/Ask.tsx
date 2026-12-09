@@ -363,7 +363,8 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
           placeholder="Ask about the rocks, boreholes or mineral sites…"
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) submit(e);
+            // Not while an input method is composing (accents, CJK): Enter confirms the character there.
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
           }}
         />
         <div className="buttons">

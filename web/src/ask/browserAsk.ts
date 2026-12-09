@@ -12,24 +12,48 @@ import { MODEL_LABEL } from './opfs';
 
 const MAX_NEW = { plan: 300, answer: 300 };
 
-let index: Promise<AskIndex> | null = null;
-let favMeta: Promise<FavMeta | null> | null = null;
+/** Load once and keep the result; a failed load is forgotten, so the next question tries again. */
+function cached<T>(load: () => Promise<T>): () => Promise<T> {
+  let p: Promise<T> | null = null;
+  return () => {
+    if (!p) {
+      p = load();
+      p.catch(() => (p = null));
+    }
+    return p;
+  };
+}
+
+async function fetchJson<T>(url: string, missing: string): Promise<T> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${missing} (HTTP ${r.status})`);
+  return r.json() as Promise<T>;
+}
+
+const index = cached(() => fetchJson<AskIndex>(ASK_INDEX_URL, 'ask_index.json is missing: rebuild the data with the pipeline (build-layers)'));
+// Optional: absent when the favourability layer was not built. A network error is retried next time.
+const favMeta = cached(() => fetch(FAVOURABILITY_URL.meta).then((r) => (r.ok ? (r.json() as Promise<FavMeta>) : null)));
 
 async function askData(legend: Map<number, LegendEntry>, boreholes: Borehole[], sites: SiteFeature[]): Promise<AskData> {
-  index ??= fetch(ASK_INDEX_URL).then((r) => {
-    if (!r.ok) throw new Error('ask_index.json is missing: rebuild the data with the pipeline (build-layers).');
-    return r.json() as Promise<AskIndex>;
-  });
-  favMeta ??= fetch(FAVOURABILITY_URL.meta).then((r) => (r.ok ? (r.json() as Promise<FavMeta>) : null), () => null);
+  const fav = await favMeta().catch(() => null);
   const rows = [...legend.values()];
-  return buildAskData(rows, boreholes, sites, await index, await favMeta, legendSearch(legend));
+  return buildAskData(rows, boreholes, sites, await index(), fav, legendSearch(legend));
 }
 
 // ---- formation at a point: the geology polygons, loaded only for a cell question ----
 
 type Ring = number[][];
 type Shape = { code: number; bbox: [number, number, number, number]; polygons: Ring[][] };
-let shapes: Promise<Shape[]> | null = null;
+const shapes = cached(() =>
+  fetchJson<{ features: Feature<Polygon | MultiPolygon, { legend_code: number }>[] }>(DATA_URL.geology, 'geology.geojson did not load').then((fc) =>
+    fc.features.map((f): Shape => {
+      const polygons = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+      const xs = polygons.flatMap((p) => p[0].map((c) => c[0]));
+      const ys = polygons.flatMap((p) => p[0].map((c) => c[1]));
+      return { code: f.properties.legend_code, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], polygons };
+    }),
+  ),
+);
 
 function inRing(ring: Ring, x: number, y: number): boolean {
   let inside = false;
@@ -42,17 +66,7 @@ function inRing(ring: Ring, x: number, y: number): boolean {
 }
 
 async function formationAt(lon: number, lat: number): Promise<number | null> {
-  shapes ??= fetch(DATA_URL.geology)
-    .then((r) => r.json() as Promise<{ features: Feature<Polygon | MultiPolygon, { legend_code: number }>[] }>)
-    .then((fc) =>
-      fc.features.map((f) => {
-        const polygons = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
-        const xs = polygons.flatMap((p) => p[0].map((c) => c[0]));
-        const ys = polygons.flatMap((p) => p[0].map((c) => c[1]));
-        return { code: f.properties.legend_code, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], polygons };
-      }),
-    );
-  for (const s of await shapes) {
+  for (const s of await shapes()) {
     const [x0, y0, x1, y1] = s.bbox;
     if (lon < x0 || lon > x1 || lat < y0 || lat > y1) continue;
     // Inside the outer ring and outside every hole.

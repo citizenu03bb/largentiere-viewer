@@ -78,6 +78,11 @@ export class ChromeModel {
       return await this.once(system, user, onToken, schema);
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      // A timeout is final: retrying would make a stuck question wait twice as long.
+      if (e instanceof DOMException && e.name === 'TimeoutError') {
+        this.dispose();
+        throw new Error("Chrome's model stopped responding. Ask again to restart it.");
+      }
       // The model service sometimes disconnects ("UnknownError"); a fresh session usually works.
       void this.bases.get(system)?.then((s) => s.destroy(), () => undefined);
       this.bases.delete(system);

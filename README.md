@@ -91,10 +91,12 @@ The same engine runs in two places:
 
 Each question goes through three steps:
 
-1. **Plan.** A local model (Gemma 4 E4B through Ollama) turns the question
-   into filters (borehole purpose, substances, depth; site kind and
-   substances; district or whole department) and a short legend search
-   phrase. Its output is constrained by a JSON schema, and explicit depth
+1. **Plan.** The model (Gemma 4 E4B on the server; Gemini Nano or Gemma 4
+   E2B in the browser) turns the question into filters (borehole purpose,
+   substances, depth; site kind and substances; district or whole
+   department) and a short legend search phrase. Its output is held to a
+   JSON schema where the runtime allows it (Ollama, Chrome's Prompt API);
+   Gemma in the browser gets the schema in its prompt. Explicit depth
    phrases such as "deeper than 500 m" are parsed in code, because the
    model sometimes swaps minimum and maximum. Other fields the question's
    own words settle are also fixed in code: "Ardèche" means the whole
@@ -117,7 +119,7 @@ Each question goes through three steps:
    formation is the rock at its collar, not the rock it reached at depth,
    and the evidence and prompt say so.
 3. **Answer.** The model answers from that evidence only and cites each
-   fact with a tag; the server removes any citation that was not in the
+   fact with a tag; the engine removes any citation that was not in the
    evidence, and the app turns the rest into clickable chips. The filters
    used are shown under the answer, so a misread question is visible.
 
@@ -150,8 +152,10 @@ Tests use a fake model (`cd ask && uv run pytest`; `cd web && npx vitest run`).
 - **Data size**: the geology of the whole department is one 8.7 MB GeoJSON
   file (1.8 MB gzipped), loaded once. Vector tiles (PMTiles) would load
   only what is on screen; at this size they were not needed.
-- **Ask the map** runs only locally: about 20 s per question on a 6 GB
-  laptop GPU. A small model can still misread a question, which is why the
+- **Ask the map** runs on the visitor's own computer, never on a remote
+  service: about 10 s per question with Chrome's built-in model, about
+  20 s with Gemma on a 6 GB laptop GPU (in the browser or on the local
+  server). A small model can still misread a question, which is why the
   filters are shown; it never estimates resources or grades. The map and
   the model share the GPU, so the server embeds on the CPU and unloads the
   model one minute after an answer (`ASK_KEEP_ALIVE`).
@@ -186,7 +190,8 @@ ore-controlling structure.
 ## Run locally
 
 The live map is built by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
-on every push to `main`: pipeline tests, BRGM downloads, layers, then the app.
+on every push to `main`: pipeline tests, BRGM downloads, layers, the ask
+engine's tests, then the app.
 The same steps by hand:
 
 ```bash

@@ -1,7 +1,8 @@
 // "Ask the map" in the browser: a port of ask/src/geoviewer_ask/engine.py.
 //
 // 1. Plan: the chat model turns the question into filters and a legend search phrase
-//    (the JSON schema is in the prompt: no constrained decoding here). Code rules fix the plan.
+//    (held to PLAN_SCHEMA where the runtime can, as Chrome's Prompt API does; otherwise the
+//    schema is only in the prompt). Code rules fix the plan.
 // 2. Evidence: this module runs the filters, searches the legend and counts the formations
 //    that host the matching sites and boreholes.
 // 3. Answer: the chat model answers from that evidence only, citing tags such as [F-123];

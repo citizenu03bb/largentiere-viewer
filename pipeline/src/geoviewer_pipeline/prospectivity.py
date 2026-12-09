@@ -270,8 +270,8 @@ def to_web_mercator(images: dict[str, np.ndarray], grid: Grid, bounds: tuple[flo
             dst_transform=dst_transform, dst_crs=3857, resampling=Resampling.nearest,
         )
         out[name] = dst
-    west, north = dst_transform * (0, 0)
-    east, south = dst_transform * (dw, dh)
+    west, north = dst_transform @ (0, 0)
+    east, south = dst_transform @ (dw, dh)
     lon = lambda x: float(np.degrees(x / 6378137.0))
     lat = lambda y: float(np.degrees(2 * np.arctan(np.exp(y / 6378137.0)) - np.pi / 2))
     return out, [lon(west), lat(south), lon(east), lat(north)]
