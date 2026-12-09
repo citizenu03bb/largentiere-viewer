@@ -112,7 +112,7 @@ map" panel offers the model as an opt-in where WebGPU is available:
   results (`fixtures.json`): identical text on all 10 evidence cases,
   including a selected favourability cell;
 - the legend search is BM25 over the legend with a small geology glossary,
-  instead of `embeddinggemma`. On 28 queries it shares only 19 of 112
+  instead of `embeddinggemma`. On 28 queries it shares only 23 of 112
   formations with the embedding search, but the embedding search is often
   wrong itself: it returns granites for "Muschelkalk", alluvium for "oldest
   rocks", sands for "sandstone". The keyword search finds the right rocks

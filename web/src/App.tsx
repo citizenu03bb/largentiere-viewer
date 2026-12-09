@@ -22,7 +22,7 @@ import {
   type VeinFeature,
 } from './data';
 import Ask, { type AskResult, type AskTarget } from './Ask';
-import { FAVOURABILITY_URL, cellAt, loadEvidence, type Evidence, type FavourabilityMeta } from './favourability';
+import { FAVOURABILITY_URL, cellAt, loadEvidence, testInterval, type Evidence, type FavourabilityMeta } from './favourability';
 import { ASK_INDEX_URL, type AskIndex } from './ask/data';
 import { indexGeology, type Box as Bbox, type GeologyIndex } from './geometry';
 import { COARSE_FIX_M, locateFix } from './locate';
@@ -642,8 +642,8 @@ export default function App() {
             </ul>
             <p className="hint">
               Ranks map cells for Largentière-type lead-zinc: Triassic host rock, nearness to the basement–cover contact, and nearness to
-              faults, with weights set by hand before testing. On the Trias, it ranks the {favMeta.test.sites_on_trias} known deposits above a
-              random cell (AUC {favMeta.test.within_trias_auc}, 90% interval {favMeta.test.within_trias_auc_ci90.join('–')}); being on the
+              faults, with weights set by hand before testing. On the Trias, it ranks the {favMeta.test.sites_in_trias_cells} known deposits there above a
+              random cell ({testInterval(favMeta.test)}); being on the
               Trias does most of the work. The fault layer mostly measures the large NE-SW faults, younger than the ore. A ranking, not a
               resource estimate. Click a cell to see why it ranks where it does.
             </p>

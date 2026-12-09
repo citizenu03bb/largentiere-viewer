@@ -124,7 +124,7 @@ Each question goes through three steps:
    second model), and counts, from the
    geology polygons, which formations the matching mineral sites lie on and
    which the matching boreholes start in. Only 13 legend texts mention
-   mineralisation, so these counts, not the legend wording, are what answer
+   veins (*filon*) and 2 mineralisation, so these counts, not the legend wording, are what answer
    questions such as "which rocks host the lead-zinc?". A borehole's
    formation is the rock at its collar, not the rock it reached at depth,
    and the evidence and prompt say so.
@@ -188,8 +188,8 @@ train a model. So the weights (Triassic host, basement–cover contact,
 faults) were set from the deposit model and written down before scoring.
 All deposits then serve as test data, against the baseline "be on the
 Trias". Result: the Trias alone does most of the work. Within the Trias,
-the model ranks the deposits above a random cell (AUC 0.74, 8 sites), a
-modest signal reported with its limits.
+the model ranks the deposits above a random cell (AUC 0.74, 8 sites that
+form about 4 independent groups), a modest signal reported with its limits.
 
 One caveat: BRGM's description of the deposit (1977 report, read after the
 first run) puts the ore control on NW-SE faults, which the 1:50 000 map
