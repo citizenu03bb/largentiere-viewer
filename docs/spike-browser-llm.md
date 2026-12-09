@@ -117,7 +117,9 @@ map" panel offers the model as an opt-in where WebGPU is available:
   wrong itself: it returns granites for "Muschelkalk", alluvium for "oldest
   rocks", sands for "sandstone". The keyword search finds the right rocks
   where the words exist, and nothing rather than random formations
-  otherwise;
+  otherwise. The legend names no ore mineral, so "galena", "sphalerite",
+  "baryte" and the like are sent to the mineralised veins (as "ore" is),
+  and "Muschelkalk" to "Trias moyen", the legend's own words for it;
 - the model runs in a Web Worker, with a 2-minute timeout that restarts it
   if the GPU is lost; it reloads by itself from OPFS on later visits once
   the visitor has opted in;

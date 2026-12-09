@@ -2,6 +2,7 @@
   "name": "largentiere-viewer-web",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,6 +19,7 @@
     "@deck.gl/mesh-layers": "^9.4.2",
     "@deck.gl/react": "^9.4.2",
     "@huggingface/transformers": "^4.3.2",
+    "@noble/hashes": "^2.5.0",
     "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

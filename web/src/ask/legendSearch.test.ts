@@ -35,3 +35,22 @@ describe.skipIf(!existsSync(LEGEND))('legend keyword search', () => {
     for (const c of codes) expect(legend.get(c)!.description.toLowerCase()).toMatch(/grès|gréseu/);
   });
 });
+
+describe.skipIf(!existsSync(LEGEND))('legend ore and Muschelkalk glossary', () => {
+  const rows = JSON.parse(readFileSync(LEGEND, 'utf8')) as LegendEntry[];
+  const search = legendSearch(new Map(rows.map((e) => [e.legend_code, e])));
+  const codeOf = (text: string) => rows.find((e) => e.description.includes(text))?.legend_code;
+
+  it.each(['galena', 'sphalerite', 'baryte'])('%s leads to the mineralised quartz veins', (word) => {
+    const vein = codeOf('Filon de quartz minéralisé');
+    expect(vein).toBeDefined();
+    const found = search(`Where is the ${word}?`, 4);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found).toContain(vein);
+  });
+
+  it('Muschelkalk finds the Trias moyen', () => {
+    const found = search('Muschelkalk', 4);
+    expect(found.some((c) => rows.find((e) => e.legend_code === c)!.description.includes('Trias moyen'))).toBe(true);
+  });
+});

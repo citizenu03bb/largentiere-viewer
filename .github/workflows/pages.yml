@@ -1,71 +1,76 @@
-# Rebuild the web layers from BRGM's open data and publish the app on GitHub Pages.
-name: Pages
+# Test every pull request; on main, also publish the app on GitHub Pages.
+# Both rebuild the web layers from BRGM's open data, so the data-dependent tests run too.
+name: CI and Pages
 
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commits; the comment names the release.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Pipeline tests
-        working-directory: pipeline
-        run: uv run pytest -q
-
-      # BD Charm-50 zips change rarely (last update 2019): keep them between runs,
-      # so a deploy does not depend on InfoTerre being up.
+      # BD Charm-50 zips change rarely (last update 2019): keep them between runs, so a build
+      # does not depend on InfoTerre being up. The key follows the committed checksums.
       - name: Cache BRGM maps
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: data/raw/*.zip
-          key: bdcharm50-007-030-v1
+          key: bdcharm50-${{ hashFiles('data/bdcharm50.sha256') }}
 
-      - name: Download BRGM maps (Ardèche 007, Gard 030)
+      - name: Download and check BRGM maps (Ardèche 007, Gard 030)
         run: |
           mkdir -p data/raw && cd data/raw
           for d in 007 030; do
             [ -f GEO050K_HARM_$d.zip ] || curl -fsSL --retry 3 -O "https://infoterre.brgm.fr/telechargements/BDCharm50/GEO050K_HARM_$d.zip"
-            unzip -q -o GEO050K_HARM_$d.zip -d GEO050K_HARM_$d
           done
+          # A changed or corrupt download stops the build: update data/bdcharm50.sha256 on purpose.
+          sha256sum -c ../bdcharm50.sha256
+          for d in 007 030; do unzip -q -o GEO050K_HARM_$d.zip -d GEO050K_HARM_$d; done
 
       # Boreholes come from the committed snapshot in data/snapshots/: BRGM's
       # firewall rejects requests from GitHub's runners.
       - name: Build layers (geology, boreholes, favourability)
         working-directory: pipeline
         run: |
-          uv run build-layers
-          uv run prospectivity
+          uv run --locked build-layers
+          uv run --locked prospectivity
+
+      - name: Pipeline tests
+        working-directory: pipeline
+        run: uv run --locked pytest -q
 
       # Includes the check that web/src/ask/spec.json matches the Python engine, so the
       # browser's port of the engine cannot drift from it unnoticed. Uses a fake model.
       - name: Ask engine tests
         working-directory: ask
-        run: uv run pytest -q
+        run: uv run --locked pytest -q
 
-      - name: Build the app
+      - name: Test and build the app
         working-directory: web
         env:
           VITE_STATIC: "1"
@@ -75,16 +80,25 @@ jobs:
           npx vitest run
           npx vite build --base=/${{ github.event.repository.name }}/
 
-      - uses: actions/upload-pages-artifact@v3
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: web/dist
 
+  # Pull requests stop after the build: only main deploys.
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

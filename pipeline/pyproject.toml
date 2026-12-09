@@ -3,6 +3,7 @@ name = "geoviewer-pipeline"
 version = "0.1.0"
 description = "Prepare BRGM open geology data as web layers"
 requires-python = ">=3.11"
+license = "MIT"
 dependencies = [
     "geopandas>=1.0",
     "pyogrio>=0.10",
