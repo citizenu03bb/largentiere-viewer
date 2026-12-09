@@ -76,6 +76,14 @@ SUBSTANCE_WORDS = re.compile(
     r"copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|quartz|\bores?\b|minerai|minérali|minerali|metal|métal",
     re.I,
 )
+# An unfiltered list of every borehole or site is kept only when the question names them
+# (E2B includes them all for "Why does the selected cell rank where it does?").
+BOREHOLE_WORDS = re.compile(r"borehole|sondage|forage|\bwells?\b|\bpuits\b|drill|for[ée]|\bdeep|profond|depth", re.I)
+SITE_WORDS = re.compile(
+    r"\bsites?\b|\bmines?\b|occurrence|indice|showing|gîte|gite|deposit|gisement|vein|filon|stockw|placer|minerali|minérali|"
+    r"\bores?\b|minerai|working|travaux|shaft",
+    re.I,
+)
 FENCED_JSON = re.compile(r"\{.*\}", re.S)
 
 _list = lambda values: {"type": "array", "items": {"type": "string", "enum": values}}  # noqa: E731
@@ -128,6 +136,9 @@ Fill the schema:
 - favourability: true if the question asks where lead-zinc is most favourable, why an area,
   a cell or a formation ranks high or low, or about the favourability or prospectivity map.
 - Leave a list empty to mean "any". Use depths only if the question gives one."""
+
+# Runtimes without constrained decoding (the browser) paste the schema into the plan prompt.
+SCHEMA_IN_PROMPT = "\n\nReply with a single JSON object, nothing else, matching this JSON schema:\n" + json.dumps(PLAN_SCHEMA)
 
 ANSWER_SYSTEM = """You answer questions about a geological map of the Largentière district
 (Ardèche, France) using only the evidence provided.
@@ -464,7 +475,16 @@ def apply_question_rules(plan: Plan, question: str) -> Plan:
                 setattr(plan, f, {**getattr(plan, f), "substances": []})
     if not PURPOSE_WORDS.search(question) and plan.boreholes.get("purposes"):
         plan.boreholes = {**plan.boreholes, "purposes": []}
+    if _unfiltered(plan.boreholes) and not BOREHOLE_WORDS.search(question):
+        plan.boreholes = {**plan.boreholes, "include": False}
+    if _unfiltered(plan.sites) and not SITE_WORDS.search(question):
+        plan.sites = {**plan.sites, "include": False}
     return plan
+
+
+def _unfiltered(f: dict) -> bool:
+    """Included with no filter at all: every record."""
+    return bool(f.get("include")) and not any(v not in ([], None) for k, v in f.items() if k != "include")
 
 
 def distance_phrase(reach_m: float, membership: float) -> str:

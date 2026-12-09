@@ -11,14 +11,11 @@ import sys
 from pathlib import Path
 
 from geoviewer_ask.engine import (
-    ANSWER_SYSTEM, FAVOURABILITY_WORDS, PLAN_SCHEMA, PLAN_SYSTEM, AskEngine, Plan, apply_depth_phrases, apply_question_rules,
+    ANSWER_SYSTEM, FAVOURABILITY_WORDS, PLAN_SYSTEM, SCHEMA_IN_PROMPT, AskEngine, Plan, apply_depth_phrases, apply_question_rules,
 )
 from geoviewer_ask.favourability import Favourability
 from geoviewer_ask.llm import OllamaLLM
 from geoviewer_ask.mapdata import MapData
-
-SCHEMA_IN_PROMPT = "\n\nReply with a single JSON object, nothing else, matching this JSON schema:\n" + json.dumps(PLAN_SCHEMA)
-
 
 def main(compare_path: str, out_path: str) -> None:
     runs = [r for r in json.loads(Path(compare_path).read_text()) if r["model"].startswith("gemma4:e2b") and not r["schema"]]

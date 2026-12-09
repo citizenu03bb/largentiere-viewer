@@ -45,7 +45,7 @@ class Recording:
 
     def chat(self, system, user, schema=None):
         if schema and not self.use_schema:
-            system += "\n\nReply with a single JSON object, nothing else, matching this JSON schema:\n" + json.dumps(schema)
+            system += "\n\nReply with a single JSON object, nothing else, matching this JSON schema:\n" + json.dumps(schema)  # = SCHEMA_IN_PROMPT
             schema = None
         out = self.inner.chat(system, user, schema)
         self.raw.append(out)

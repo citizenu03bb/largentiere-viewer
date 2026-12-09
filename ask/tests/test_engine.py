@@ -306,3 +306,25 @@ def test_substance_filters_need_a_named_substance():
     assert apply_question_rules(plan, "Les forages de plus de 500 m au nord, before 1990?").boreholes["substances"] == []
     plan = Plan(sites={"include": True, "kinds": [], "substances": ["Pb"]})
     assert apply_question_rules(plan, "Montre-moi les filons de plomb").sites["substances"] == ["Pb"]
+
+
+@pytest.mark.parametrize(
+    ("question", "holes", "sites"),
+    [
+        ("Why does the selected cell rank where it does?", False, False),
+        ("Which rocks are on the selected cell?", False, False),
+        ("List the boreholes near Largentière", True, False),
+        ("Combien de forages et de gîtes dans le district ?", True, True),
+        ("Show me the old mines", False, True),
+    ],
+)
+def test_unfiltered_lists_need_a_named_kind_of_record(question, holes, sites):
+    everything = {"include": True, "purposes": [], "substances": []}
+    plan = apply_question_rules(Plan(boreholes=dict(everything), sites={"include": True, "kinds": [], "substances": []}), question)
+    assert (plan.boreholes["include"], plan.sites["include"]) == (holes, sites)
+
+
+def test_filtered_lists_are_kept():
+    plan = Plan(boreholes={"include": True, "purposes": ["water"], "substances": []}, sites={"include": True, "kinds": [], "substances": ["Pb"]})
+    plan = apply_question_rules(plan, "Water and lead around here?")
+    assert plan.boreholes["include"] and plan.sites["include"]
