@@ -5,7 +5,15 @@ data/snapshots/, which is committed: BRGM's firewall rejects requests from
 GitHub's runners, so the Pages build works from this snapshot. The file
 carries the date it was retrieved, for the BRGM credit.
 `build_boreholes` keeps holes with a known depth and collar elevation and
-normalises the fields the web app needs.
+normalises the fields the web app needs. A sentinel such as zsol = -999 counts
+as missing, so the collar falls back to the BD ALTI elevation (z_bdalti);
+the 5 such holes in the district have no z_bdalti either, so they are left out.
+
+Coordinates are BRGM's longitude/latitude properties rounded to 6 decimals
+(about 0.1 m); the WFS geometry itself is rounded to 5. A few holes drilled
+side by side share a position at that precision (BSS001ZVUP/UR, BSS002ARET/EU,
+BSS002ARFJ/FK): they are distinct holes and both are kept. The WFS has no dip or
+azimuth, so an inclined hole (BSS002ARLV) is drawn vertical like the others.
 
 The WFS gives each hole's collar, depth reached and purpose, not its
 downhole rock log, so holes are drawn as straight vertical traces.
@@ -50,13 +58,19 @@ def wfs_url(bbox: tuple[float, float, float, float] = DISTRICT_BBOX) -> str:
     return f"{WFS_URL}?{urllib.parse.urlencode(params)}"
 
 
+# BSS fills unknown numbers with these instead of leaving them empty (5 collars in the
+# district read zsol = -999, which put them 1 km below sea level).
+MISSING_SENTINELS = {-999.0, -9999.0, -99999.0}
+
+
 def _number(value: object) -> float | None:
     if value in (None, ""):
         return None
     try:
-        return float(str(value).replace(",", "."))
+        x = float(str(value).replace(",", "."))
     except ValueError:
         return None
+    return None if x in MISSING_SENTINELS or x != x else x  # x != x: NaN
 
 
 def purpose(props: dict) -> str:

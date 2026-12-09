@@ -1,16 +1,19 @@
 """Precompute what "Ask the map" needs from the polygons, so the browser need not do geometry.
 
-Reads the web layers this package writes (geology.geojson, boreholes.json,
-mineral_sites.geojson) and writes ask_index.json:
+Reads the points this package writes (boreholes.json, mineral_sites.geojson) and
+the unsimplified geology polygons, and writes ask_index.json:
 
 - host: the legend code of the polygon under each borehole (by id) and mineral site
   (by feature index), or null off the map;
-- district_area_km2: each formation's area inside the Largentière district;
+- district_area_km2: each formation's area inside the Largentière district, for every
+  formation that has any (a tiny one rounds to 0.0: the engines say "< 0.01 km²");
 - district_bounds: each formation's bounds inside the district, to frame an answer.
 
-Same rules as ask/src/geoviewer_ask/mapdata.py, so both engines see the same numbers.
+The polygons are the source ones, not geology.geojson: simplification moves edges by
+metres, enough to move a point that sits near a contact to the neighbouring formation.
+Both Ask engines read this file (the Python one through mapdata.py), so they agree.
 
-Usage: uv run python -m geoviewer_pipeline.ask_index [--data ../web/public/data]
+Usage: uv run python -m geoviewer_pipeline.ask_index [--data ../web/public/data] [--raw ../data/raw] [--dept 007]
 """
 
 from __future__ import annotations
@@ -40,8 +43,9 @@ def host_codes(geology: gpd.GeoDataFrame, lonlats: list[tuple[float, float]]) ->
     return [None if code != code else int(code) for code in joined["legend_code"]]  # code != code: NaN
 
 
-def build_ask_index(data_dir: Path) -> dict:
-    geology = gpd.read_file(data_dir / "geology.geojson", engine="pyogrio")[["legend_code", "geometry"]]
+def build_ask_index(data_dir: Path, geology: gpd.GeoDataFrame) -> dict:
+    """geology: the unsimplified polygons with their legend_code (any CRS)."""
+    geology = geology[["legend_code", "geometry"]].to_crs(4326)
     holes_path = data_dir / "boreholes.json"
     holes = json.loads(holes_path.read_text()) if holes_path.exists() else []
     sites = json.loads((data_dir / "mineral_sites.geojson").read_text())["features"]
@@ -52,7 +56,7 @@ def build_ask_index(data_dir: Path) -> dict:
     clip = gpd.clip(geology, box(*DISTRICT))
     metric = clip.to_crs(2154)
     areas = metric.geometry.area.groupby(metric["legend_code"]).sum() / 1e6
-    district_area = {str(int(k)): round(float(v), 2) for k, v in areas.items() if v > 0.005}
+    district_area = {str(int(k)): round(float(v), 2) for k, v in areas.items() if v > 0}
     bounds = clip.geometry.bounds.groupby(clip["legend_code"]).agg({"minx": "min", "miny": "min", "maxx": "max", "maxy": "max"})
     district_bounds = {str(int(k)): [round(float(x), 5) for x in row] for k, row in bounds.iterrows()}
 
@@ -64,17 +68,22 @@ def build_ask_index(data_dir: Path) -> dict:
     }
 
 
-def write_ask_index(data_dir: Path) -> Path:
+def write_ask_index(data_dir: Path, geology: gpd.GeoDataFrame) -> Path:
     out = data_dir / "ask_index.json"
-    out.write_text(json.dumps(build_ask_index(data_dir), separators=(",", ":")))
+    out.write_text(json.dumps(build_ask_index(data_dir, geology), separators=(",", ":")))
     return out
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", type=Path, default=ROOT / "web/public/data")
+    ap.add_argument("--raw", type=Path, default=ROOT / "data/raw")
+    ap.add_argument("--dept", default="007")
     args = ap.parse_args(argv)
-    out = write_ask_index(args.data)
+    from .build import build_geology  # build imports this module
+
+    geology, _ = build_geology(args.raw, args.dept)
+    out = write_ask_index(args.data, geology)
     print(f"ask index      {out.stat().st_size / 1e3:6.1f} kB")
 
 

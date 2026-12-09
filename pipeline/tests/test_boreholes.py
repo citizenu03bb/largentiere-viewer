@@ -1,4 +1,6 @@
-from geoviewer_pipeline.boreholes import normalise, purpose, substances, wfs_url
+import pytest
+
+from geoviewer_pipeline.boreholes import SNAPSHOT, build_boreholes, normalise, purpose, substances, wfs_url
 
 
 def feature(**props):
@@ -72,3 +74,31 @@ def test_download_geojson_retries_then_reports_what_came_back(tmp_path):
     bad.write_text("<html>Service unavailable</html>")
     with pytest.raises(SystemExit, match="after 2 attempts.*Service unavailable"):
         download_geojson(bad.as_uri(), attempts=2, wait_s=0)
+
+
+@pytest.mark.parametrize("sentinel", ["-999", "-9999", "-99999", "-999.0", "-999,0"])
+def test_zsol_sentinel_falls_back_to_bdalti(sentinel):
+    r = normalise(feature(zsol=sentinel, z_bdalti="312.4"))
+    assert r["collar_z"] == 312.4 and r["collar_z_source"] == "bdalti"
+
+
+def test_zsol_sentinel_without_bdalti_is_dropped():
+    assert normalise(feature(zsol="-999", z_bdalti="")) is None
+    assert normalise(feature(zsol="-999")) is not None  # the helper's z_bdalti "412" still saves it
+    assert normalise(feature(zsol="-999", z_bdalti="-999")) is None
+
+
+def test_nan_elevation_counts_as_missing():
+    assert normalise(feature(zsol="nan", z_bdalti="")) is None
+
+
+def test_genuine_negative_or_zero_elevation_is_kept():
+    assert normalise(feature(zsol="0"))["collar_z"] == 0
+    assert normalise(feature(zsol="-5"))["collar_z"] == -5
+
+
+@pytest.mark.skipif(not SNAPSHOT.exists(), reason="BSS snapshot absent")
+def test_snapshot_has_no_collar_below_sea_level():
+    holes = build_boreholes(SNAPSHOT)
+    assert holes
+    assert [h["id"] for h in holes if h["collar_z"] < 0] == []

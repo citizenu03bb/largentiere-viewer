@@ -23,7 +23,7 @@ terrain.
 - **Mapped veins and mineral sites**: stratiform deposits, veins,
   occurrences, old workings and shafts, with the substances recorded on the
   map (Pb, Zn, Ag, Ba, F, …).
-- **Boreholes** (347 in the district), coloured by why they were drilled:
+- **Boreholes** (342 in the district), coloured by why they were drilled:
   228 for metals, the others for water, geothermal energy, geotechnics or
   geological survey. The deepest, Balazuc 1 (1990, 1 730 m), was a deep
   scientific borehole. Each links to its record on InfoTerre.
@@ -42,13 +42,17 @@ terrain.
 `pipeline/` (Python: GeoPandas, pyogrio) prepares static files for the web
 app; `uv run pytest` covers the transformations.
 
-1. **Geology** (BD Charm-50 shapefiles, Lambert-93): simplified to 10 m
-   (about 0.2 mm at map scale), reprojected to WGS84, written with 5
-   decimal places (about 1 m). BRGM legend colours are CMYK and are
+1. **Geology** (BD Charm-50 shapefiles, Lambert-93): simplified as a
+   coverage, so neighbouring polygons keep their shared edges (no overlaps
+   or slivers), with a 15 m tolerance (most edges move less than 12 m,
+   about 0.2 mm at map scale), reprojected to WGS84, written with 5
+   decimal places (about 1 m). Where a department reuses a legend code
+   for two units, the second gets its own code. BRGM legend colours are CMYK and are
    converted to RGB. Polygon counts and areas per formation go into the
    legend file.
 2. **Faults**: classified from their BRGM type as fault, thrust or
-   strike-slip, and as observed or inferred.
+   strike-slip, and as observed or inferred. Segments shorter than the
+   written precision (25 in Ardèche) are dropped.
 3. **Mineral sites and veins**: the point and line symbols of the
    geological map, classified by kind, with substances parsed from their
    attributes.
@@ -57,7 +61,8 @@ app; `uv run pytest` covers the transformations.
    retrieved. The snapshot is committed because BRGM's firewall rejects
    requests from GitHub's build servers; rerun the command to refresh it. A hole is kept when it is public and has a
    depth and a collar elevation (surveyed if available, otherwise the IGN
-   elevation model). Its purpose is classified from the research and use
+   elevation model; BSS's `-999` placeholder counts as missing, which leaves
+   out 5 holes that have neither). Its purpose is classified from the research and use
    fields.
 
 `web/` (React, TypeScript, Vite, deck.gl) draws GeoJSON layers over a
@@ -83,7 +88,9 @@ The same engine runs in two places:
   is stale). Its tests check it against the Python engine's intermediate
   results, and the evidence text comes out byte for byte
   (`cd web && npx vitest run`). Host formations and district areas come
-  precomputed from the pipeline (`ask_index.json`). See
+  precomputed from the pipeline (`ask_index.json`, on the unsimplified
+  polygons, so a point near a contact keeps its true host), and the Python
+  engine reads the same file. See
   [docs/spike-browser-llm.md](docs/spike-browser-llm.md) for what it takes to
   fit a 6 GB GPU.
 - **On a local server.** `ask/` is a small FastAPI service using Ollama

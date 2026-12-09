@@ -448,7 +448,8 @@ class AskEngine:
                 site_n = sum(1 for s in sites if s.get("formation") == code)
                 extra = []
                 if code in self.data.district_area_km2:
-                    extra.append(f"{self.data.district_area_km2[code]} km² in the district")
+                    km2 = self.data.district_area_km2[code]
+                    extra.append(f"{km2} km² in the district" if km2 >= 0.01 else "< 0.01 km² in the district")
                 else:
                     extra.append("not mapped in the district")
                 if site_n:
