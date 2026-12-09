@@ -27,6 +27,20 @@ body,
   line-height: 1.4;
 }
 
+/* On a phone the panel is a bottom sheet, so the map stays visible above it. */
+@media (max-width: 640px) {
+  .panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 42%;
+    border-radius: 12px 12px 0 0;
+    box-sizing: border-box;
+  }
+}
+
 .panel h1 {
   font-size: 18px;
   margin: 0 0 2px;
