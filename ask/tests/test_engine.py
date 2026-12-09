@@ -93,6 +93,26 @@ def test_filters(data):
     assert [s["index"] for s in filter_sites(data.sites, {"include": True, "substances": ["Zn"]})] == [0]
 
 
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        ({"min_depth": 30, "max_depth": 1000}, ["BSS1", "BSS2"]),  # a band: both limits apply
+        ({"min_depth": 100, "max_depth": 500}, []),  # a band holding neither hole
+        ({"min_depth": 1000, "max_depth": 50}, ["BSS2"]),  # "deeper than 1,000 m or shallower than 50 m"
+        ({"min_depth": 500, "max_depth": 100}, ["BSS1", "BSS2"]),
+    ],
+)
+def test_inverted_depth_limits_mean_or(data, limits, expected):
+    """A minimum above the maximum used to match nothing: it now keeps the depths outside the band."""
+    assert [h["id"] for h in filter_boreholes(data.boreholes, {"include": True, **limits})] == expected
+
+
+def test_deeper_or_shallower_question_finds_boreholes(data):
+    question = "Which boreholes are deeper than 1,500 m or shallower than 50 m?"
+    plan = apply_depth_phrases(Plan.parse(plan_json(), question), question)
+    assert [h["id"] for h in filter_boreholes(data.boreholes, plan.boreholes)] == ["BSS2"]
+
+
 def test_validate_citations_drops_invented_references():
     text, cited = validate_citations("Lead sits in sandstone [F-1] [F-99], see [B-BSS1] and [S-7].", {1}, {"BSS1"}, {0})
     assert cited == {"F": [1], "B": ["BSS1"], "S": [], "M": [], "C": []}

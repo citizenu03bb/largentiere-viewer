@@ -268,6 +268,15 @@ def _clean_filter(d: object, allowed: dict[str, list[str]]) -> dict:
     return out
 
 
+def depth_matches(depth: float, f: dict) -> bool:
+    """A minimum above the maximum, as in "deeper than 1,500 m or shallower than 50 m", keeps the depths
+    outside that band: read as "and" it could never match anything."""
+    lo, hi = f.get("min_depth"), f.get("max_depth")
+    if lo is not None and hi is not None and lo > hi:
+        return depth >= lo or depth <= hi
+    return (lo is None or depth >= lo) and (hi is None or depth <= hi)
+
+
 def filter_boreholes(holes: list[dict], f: dict) -> list[dict]:
     if not f.get("include"):
         return []
@@ -277,9 +286,7 @@ def filter_boreholes(holes: list[dict], f: dict) -> list[dict]:
             continue
         if f.get("substances") and not set(f["substances"]) & set(h["substances"]):
             continue
-        if "min_depth" in f and h["depth"] < f["min_depth"]:
-            continue
-        if "max_depth" in f and h["depth"] > f["max_depth"]:
+        if not depth_matches(h["depth"], f):
             continue
         out.append(h)
     return sorted(out, key=lambda h: -h["depth"])
