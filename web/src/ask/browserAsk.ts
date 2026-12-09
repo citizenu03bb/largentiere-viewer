@@ -1,8 +1,8 @@
 // "Ask the map" with a model in this browser (Chrome's own, or Gemma 4 E2B): the engine's data,
 // built once from the app's files, and the formation under a selected favourability cell.
-import type { Feature, MultiPolygon, Polygon } from 'geojson';
-import { DATA_URL, type Borehole, type LegendEntry, type SiteFeature } from '../data';
+import { DATA_URL, type Borehole, type GeologyFeature, type LegendEntry, type SiteFeature } from '../data';
 import { FAVOURABILITY_URL, type Cell } from '../favourability';
+import { formationAt, indexGeology, type GeologyIndex } from '../geometry';
 import type { BrowserModel } from './browserModel';
 import { CHROME_LABEL, type ChromeModel } from './chromeModel';
 import { ASK_INDEX_URL, buildAskData, type AskIndex } from './data';
@@ -40,39 +40,14 @@ async function askData(legend: Map<number, LegendEntry>, boreholes: Borehole[], 
   return buildAskData(rows, boreholes, sites, await index(), fav, legendSearch(legend));
 }
 
-// ---- formation at a point: the geology polygons, loaded only for a cell question ----
+// ---- formation at a point: the geology the app already loaded, else loaded once on a cell question ----
 
-type Ring = number[][];
-type Shape = { code: number; bbox: [number, number, number, number]; polygons: Ring[][] };
-const shapes = cached(() =>
-  fetchJson<{ features: Feature<Polygon | MultiPolygon, { legend_code: number }>[] }>(DATA_URL.geology, 'geology.geojson did not load').then((fc) =>
-    fc.features.map((f): Shape => {
-      const polygons = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
-      const xs = polygons.flatMap((p) => p[0].map((c) => c[0]));
-      const ys = polygons.flatMap((p) => p[0].map((c) => c[1]));
-      return { code: f.properties.legend_code, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], polygons };
-    }),
-  ),
+const loadedGeology = cached(() =>
+  fetchJson<{ features: GeologyFeature[] }>(DATA_URL.geology, 'geology.geojson did not load').then((fc) => indexGeology(fc.features)),
 );
 
-function inRing(ring: Ring, x: number, y: number): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-async function formationAt(lon: number, lat: number): Promise<number | null> {
-  for (const s of await shapes()) {
-    const [x0, y0, x1, y1] = s.bbox;
-    if (lon < x0 || lon > x1 || lat < y0 || lat > y1) continue;
-    // Inside the outer ring and outside every hole.
-    if (s.polygons.some((p) => inRing(p[0], lon, lat) && !p.slice(1).some((h) => inRing(h, lon, lat)))) return s.code;
-  }
-  return null;
+async function formationUnder(geology: GeologyIndex, lon: number, lat: number): Promise<number | null> {
+  return formationAt(geology.length > 0 ? geology : await loadedGeology(), lon, lat);
 }
 
 export type SelectedCell = { lon: number; lat: number; cell: Cell };
@@ -89,10 +64,10 @@ export const localModelLabel = (m: LocalModel) => (m.kind === 'chrome' ? CHROME_
 
 export async function askInBrowser(
   local: LocalModel, question: string, legend: Map<number, LegendEntry>, boreholes: Borehole[], sites: SiteFeature[],
-  selected: SelectedCell | null, onAnswerText: (text: string) => void,
+  geology: GeologyIndex, selected: SelectedCell | null, onAnswerText: (text: string) => void,
 ): Promise<AskResult> {
   const data = await askData(legend, boreholes, sites);
-  const picked = selected && { ...selected.cell, lon: selected.lon, lat: selected.lat, formation: await formationAt(selected.lon, selected.lat) };
+  const picked = selected && { ...selected.cell, lon: selected.lon, lat: selected.lat, formation: await formationUnder(geology, selected.lon, selected.lat) };
   let streamed = '';
   return ask(
     data,

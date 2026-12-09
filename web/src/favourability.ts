@@ -49,7 +49,7 @@ const mercatorY = (lat: number) => {
 export function topShare(score: number, quantiles: number[]): number {
   let below = 0;
   while (below < quantiles.length && quantiles[below] < score) below++;
-  return 1 - below / (quantiles.length - 1);
+  return Math.max(0, 1 - below / (quantiles.length - 1)); // a score above the top quantile is in the top 0%
 }
 
 export function cellAt(meta: FavourabilityMeta, ev: Evidence, lon: number, lat: number): Cell | null {

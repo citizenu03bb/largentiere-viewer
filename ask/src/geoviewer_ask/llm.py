@@ -16,6 +16,10 @@ KEEP_ALIVE = os.environ.get("ASK_KEEP_ALIVE", "1m")
 EMBED_ON_GPU = os.environ.get("ASK_EMBED_ON_GPU", "") == "1"
 
 
+class ModelError(Exception):
+    """A model replied, but with something the engine cannot use."""
+
+
 class LLM(Protocol):
     model: str
 
@@ -44,7 +48,13 @@ class OllamaLLM:
             body["format"] = schema
         r = self.http.post(f"{self.url}/api/chat", json=body)
         r.raise_for_status()
-        return r.json()["message"]["content"]
+        try:
+            content = r.json()["message"]["content"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ModelError(f"unexpected chat reply from Ollama: {exc!r}") from exc
+        if not isinstance(content, str):
+            raise ModelError("the chat reply has no text")
+        return content
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         body = {"model": self.embed_model, "input": texts, "keep_alive": KEEP_ALIVE}
@@ -52,7 +62,13 @@ class OllamaLLM:
             body["options"] = {"num_gpu": 0}
         r = self.http.post(f"{self.url}/api/embed", json=body)
         r.raise_for_status()
-        return r.json()["embeddings"]
+        try:
+            vectors = r.json()["embeddings"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ModelError(f"unexpected embedding reply from Ollama: {exc!r}") from exc
+        if not isinstance(vectors, list) or len(vectors) != len(texts):
+            raise ModelError(f"asked for {len(texts)} embeddings, got {len(vectors) if isinstance(vectors, list) else 'none'}")
+        return vectors
 
     def available(self) -> bool:
         try:

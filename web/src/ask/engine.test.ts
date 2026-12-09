@@ -5,7 +5,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildAskData, type AskIndex } from './data';
-import { applyQuestionRules, buildResult, distancePhrase, finalPlan, gather, validateCitations, type PickedCell, type Plan } from './engine';
+import { applyDepthPhrases, applyQuestionRules, buildResult, distancePhrase, finalPlan, firstJsonObject, gather, parsePlan, validateCitations, type PickedCell, type Plan } from './engine';
+import { topShare } from '../favourability';
 import fixtures from './fixtures.json';
 import { pyFixed, pyFloat, pyRegex } from './py';
 
@@ -106,5 +107,78 @@ describe('Python behaviours', () => {
       boreholes: { include: false }, sites: { include: true, kinds: [], substances: listed },
     };
     expect(applyQuestionRules(plan, question).sites.substances).toEqual(kept);
+  });
+});
+
+// Regressions from the audit (docs/review/AUDIT_REPORT.md), the same cases as ask/tests/test_engine.py.
+describe('audit regressions', () => {
+  const plan = (over: Partial<Plan> = {}): Plan => ({
+    about_map: true, area: 'district', legend_query: null, boreholes: { include: false }, sites: { include: false }, favourability: false, ...over,
+  });
+
+  it.each([
+    ['Where is galena?', 'Pb'],
+    ['Où trouve-t-on de la galène ?', 'Pb'],
+    ['Where is sphalerite?', 'Zn'],
+    ['Où se trouve la blende ?', 'Zn'],
+    ['Where is baryte?', 'Ba'],
+    ["Y a-t-il de l'arsénopyrite ?", 'As'],
+    ["Où trouve-t-on de l'antimoine ?", 'Sb'],
+  ])('keeps the substance of an ore name (H1): %s', (question, code) => {
+    const p = applyQuestionRules(plan({ about_map: false, sites: { include: true, kinds: [], substances: [code] } }), question);
+    expect([p.about_map, p.sites.include, p.sites.substances]).toEqual([true, true, [code]]);
+  });
+
+  it('does not read "leading" as lead (H1)', () => {
+    const p = applyQuestionRules(plan({ about_map: false, sites: { include: false, kinds: [], substances: ['Pb'] } }), 'What is the leading cause of flooding?');
+    expect([p.about_map, p.sites.substances]).toEqual([false, []]);
+  });
+
+  it.each([
+    ['Which boreholes are deeper than 1,500 m or shallower than 50 m?', { min_depth: 1500, max_depth: 50 }],
+    ['Forages de plus de 1 500,5 m', { min_depth: 1500.5 }],
+    ['Forages de plus de 1500,5 m', { min_depth: 1500.5 }],
+    ['Boreholes deeper than 1,500.5 m', { min_depth: 1500.5 }],
+    ['Forages de moins de 1,5 m', { max_depth: 1.5 }],
+    ['Boreholes deeper than 500.5.5 m', { max_depth: 500 }],
+  ])('reads depth numbers with separators (H4.3): %s', (question, expected) => {
+    const p = applyDepthPhrases(plan({ boreholes: { include: true, purposes: [], substances: [], max_depth: 500 } }), question);
+    expect(Object.fromEntries(Object.entries(p.boreholes).filter(([k]) => k.endsWith('_depth')))).toEqual(expected);
+  });
+
+  it('refuses bad plan values field by field (M9.1)', () => {
+    const raw = (b: unknown) => JSON.stringify({ about_map: true, boreholes: b, sites: { include: true, kinds: ['vein'], substances: [] } });
+    expect(parsePlan(raw({ include: true, min_depth: true }), 'q').boreholes).toEqual({ include: true, purposes: [], substances: [] });
+    const p = parsePlan(raw(['bad']), 'q');
+    expect([p.boreholes, p.sites.kinds, p.legend_query]).toEqual([{ include: false, purposes: [], substances: [] }, ['vein'], null]);
+    expect(parsePlan('{"about_map": true, "boreholes": {"min_depth": NaN}}', 'q').legend_query).toBe('q');
+  });
+
+  it('skips braces in prose before the plan (M9.1)', () => {
+    const raw = 'I read the question {as a rock question}. Plan:\n```json\n{"about_map": true, "area": "ardeche", "legend_query": "granite"}\n```';
+    expect(firstJsonObject(raw)).toEqual({ about_map: true, area: 'ardeche', legend_query: 'granite' });
+  });
+
+  it.each([
+    ['district', 'Lead near Largentière in Ardèche?', 'district'],
+    ['ardeche', 'Lead near Largentière in Ardèche?', 'district'],
+    ['district', 'Lead across the whole of Ardèche, not just near Largentière?', 'ardeche'],
+  ] as const)('settles the area from the question, whatever was planned (M9.2): %s', (planned, question, area) => {
+    expect(applyQuestionRules(plan({ area: planned }), question).area).toBe(area);
+  });
+
+  it.each([
+    ['Sandstone [F-1 (grès)] and [F-99 (ghost)].', 'Sandstone [F-1] and.', [1]],
+    ['Sandstone F-1, not F-99.', 'Sandstone [F-1], not.', [1]],
+    ['Rocks: grès, [F-99].', 'Rocks: grès.', []],
+    ['Rocks ([F-99]) here.', 'Rocks here.', []],
+    ['None are deeper [B-].', 'None are deeper.', []],
+  ])('checks annotated and bare tags and tidies what is left (M9.6, L5): %s', (raw, text, formations) => {
+    const [got, cited] = validateCitations(raw, new Set([1]), new Set(), new Set());
+    expect([got, cited.F]).toEqual([text, formations]);
+  });
+
+  it('never gives a negative top share (L4)', () => {
+    expect(topShare(1.5, [0, 0.5, 0.99])).toBe(0);
   });
 });

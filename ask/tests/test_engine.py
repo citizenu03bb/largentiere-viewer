@@ -352,3 +352,162 @@ def test_filtered_lists_are_kept():
 def test_substance_filters_keep_the_named_substances(question, listed, kept):
     plan = Plan(sites={"include": True, "kinds": [], "substances": list(listed)})
     assert apply_question_rules(plan, question).sites["substances"] == kept
+
+
+# --- regressions from the audit (docs/review/AUDIT_REPORT.md) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "planned", "kept"),
+    [
+        ("Where is galena?", ["Pb"], ["Pb"]),
+        ("Où trouve-t-on de la galène ?", ["Pb"], ["Pb"]),
+        ("Where is sphalerite?", ["Zn"], ["Zn"]),
+        ("Où se trouve la blende ?", ["Zn"], ["Zn"]),
+        ("Where is baryte?", ["Ba"], ["Ba"]),
+        ("Y a-t-il de l'arsénopyrite ?", ["As"], ["As"]),
+        ("Où trouve-t-on de l'antimoine ?", ["Sb"], ["Sb"]),
+    ],
+)
+def test_ore_mineral_names_keep_their_substance(question, planned, kept):
+    """H1: ore names were in SUBSTANCE_NAMES but not SUBSTANCE_WORDS, so the filter was wiped and no site matched."""
+    plan = apply_question_rules(Plan(about_map=False, sites={"include": True, "kinds": [], "substances": list(planned)}), question)
+    assert plan.about_map and plan.sites["include"] and plan.sites["substances"] == kept
+
+
+def test_leading_is_not_lead():
+    plan = apply_question_rules(Plan(about_map=False, sites={"include": False, "kinds": [], "substances": ["Pb"]}), "What is the leading cause of flooding?")
+    assert not plan.about_map and plan.sites["substances"] == []
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Which boreholes are deeper than 1,500 m or shallower than 50 m?", {"min_depth": 1500.0, "max_depth": 50.0}),
+        ("Forages de plus de 1 500,5 m", {"min_depth": 1500.5}),
+        ("Forages de plus de 1500,5 m", {"min_depth": 1500.5}),
+        ("Boreholes deeper than 1,500.5 m", {"min_depth": 1500.5}),
+        ("Forages de moins de 1,5 m", {"max_depth": 1.5}),
+        ("Boreholes deeper than 500.5.5 m", {"max_depth": 500.0}),  # not a number: the model's depth stays
+    ],
+)
+def test_depth_numbers_with_separators(question, expected):
+    """H4.3: "1,500 m" was read as 1.5 m and "500.5.5 m" raised ValueError."""
+    swapped = Plan.parse(plan_json(boreholes={"include": True, "purposes": [], "substances": [], "min_depth": None, "max_depth": 500}), question)
+    plan = apply_depth_phrases(swapped, question)
+    assert {k: v for k, v in plan.boreholes.items() if k in ("min_depth", "max_depth")} == expected
+
+
+def test_api_rejects_the_poles_and_reports_unusable_replies(data, tmp_path):
+    """H4.1 and H4.2: lat=-90 and a malformed model reply were HTTP 500s."""
+    from geoviewer_ask.llm import ModelError
+
+    class BrokenLLM(FakeLLM):
+        def chat(self, system, user, schema=None):
+            raise ModelError("unexpected chat reply")
+
+    llm = BrokenLLM()
+    client = TestClient(create_app(AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path))))
+    assert client.post("/api/ask", json={"question": "Why?", "cell": {"lon": 4.2, "lat": -90.0}}).status_code == 422
+    assert client.post("/api/ask", json={"question": "Where is the limestone?"}).status_code == 502
+
+
+@pytest.mark.parametrize("vectors", [[], [[1.0, 2.0, 3.0]]])
+def test_legend_search_rejects_bad_embeddings(data, tmp_path, vectors):
+    from geoviewer_ask.llm import ModelError
+
+    llm = FakeLLM()
+    index = LegendIndex(llm, data.legend, cache_dir=tmp_path)
+    llm.embed = lambda texts: vectors
+    with pytest.raises(ModelError):
+        index.search("grès", 2)
+
+
+def test_legend_search_with_a_zero_vector_finds_nothing(data, tmp_path):
+    llm = FakeLLM()
+    index = LegendIndex(llm, data.legend, cache_dir=tmp_path)
+    llm.embed = lambda texts: [[0.0, 0.0]]
+    assert index.search("grès", 2) == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "boreholes"),
+    [
+        (plan_json(boreholes={"include": True, "purposes": [], "substances": [], "min_depth": True, "max_depth": None}), {"include": True, "purposes": [], "substances": []}),
+        ('{"about_map": true, "boreholes": {"include": true, "min_depth": NaN}}', None),
+        ('{"about_map": true, "boreholes": ["bad"], "sites": {"include": true, "kinds": ["vein"], "substances": []}}', {"include": False, "purposes": [], "substances": []}),
+    ],
+)
+def test_plan_parse_refuses_bad_values(raw, boreholes):
+    """M9.1: a boolean depth became 1 m, NaN was accepted, and one malformed field discarded the whole plan."""
+    plan = Plan.parse(raw, "q")
+    if boreholes is None:  # NaN is not JSON: the whole reply is malformed
+        assert plan.legend_query == "q"
+    else:
+        assert plan.boreholes == boreholes and plan.legend_query is None
+
+
+def test_plan_parse_skips_braces_in_prose():
+    raw = 'I read the question {as a rock question}. Plan:\n```json\n{"about_map": true, "area": "ardeche", "legend_query": "granite"}\n```'
+    plan = Plan.parse(raw, "q")
+    assert plan.area == "ardeche" and plan.legend_query == "granite"
+
+
+@pytest.mark.parametrize(
+    ("planned", "question", "area"),
+    [
+        ("district", "Lead near Largentière in Ardèche?", "district"),
+        ("ardeche", "Lead near Largentière in Ardèche?", "district"),
+        ("district", "Lead across the whole of Ardèche, not just near Largentière?", "ardeche"),
+    ],
+)
+def test_area_does_not_depend_on_the_plan_when_the_question_settles_it(planned, question, area):
+    """M9.2: with both names, the area used to follow whatever the model planned."""
+    assert apply_question_rules(Plan(area=planned), question).area == area
+
+
+def test_a_refusal_carries_no_favourability_notes(data, tmp_path):
+    """M9.3."""
+    llm = FakeLLM([plan_json(about_map=False, favourability=True)])
+    engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path), fav=make_fav())
+    result = engine.ask("What is the capital of France?")
+    assert result["notes"] == [] and not result["filters"]["favourability"]
+
+
+def test_favourability_without_a_legend_query_skips_the_legend_search(data, tmp_path):
+    """M9.4: the search ran and its result was thrown away."""
+    llm = FakeLLM()
+    engine = AskEngine(data, llm, LegendIndex(llm, data.legend, cache_dir=tmp_path), fav=make_fav())
+    searched = []
+    engine.index.search = lambda q, k: searched.append(q) or []
+    engine.gather("Where is lead-zinc most favourable?", Plan(favourability=True))
+    assert searched == []
+
+
+def test_a_cell_formation_outside_the_ranked_list_gets_its_legend_text(data):
+    """M9.5: [F-2] was cited for the cell without its legend text, so the model could not name the rock."""
+    engine = AskEngine(data, FakeLLM(), LegendIndex(FakeLLM(), data.legend, cache_dir=Path(tempfile.mkdtemp())), fav=make_fav())
+    cell = engine.fav.cell_at(4.40, 44.50)
+    lines, codes = engine.favourability_lines(Plan(favourability=True), cell)
+    assert 2 in codes and any(line.startswith("[F-2] j1: Calcaires du Lias") for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("raw", "text", "formations"),
+    [
+        ("Sandstone [F-1 (grès)] and [F-99 (ghost)].", "Sandstone [F-1] and.", [1]),
+        ("Sandstone F-1, not F-99.", "Sandstone [F-1], not.", [1]),
+        ("Rocks: grès, [F-99].", "Rocks: grès.", []),
+        ("Rocks ([F-99]) here.", "Rocks here.", []),
+        ("None are deeper [B-].", "None are deeper.", []),
+    ],
+)
+def test_annotated_and_bare_tags_are_checked_and_leftovers_tidied(raw, text, formations):
+    """M9.6 and L5."""
+    got, cited = validate_citations(raw, {1}, set(), set())
+    assert (got, cited["F"]) == (text, formations)
+
+
+def test_top_share_never_negative():
+    """L4: a score above the top quantile gave -0.001."""
+    assert make_fav().top_share(1.5) == 0.0

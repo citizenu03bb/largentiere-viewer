@@ -57,7 +57,13 @@ export class ChromeModel {
   async load(systems: string[], onProgress?: (fraction: number) => void): Promise<void> {
     const monitor = (m: EventTarget) =>
       m.addEventListener('downloadprogress', (e) => onProgress?.((e as ProgressEvent).loaded));
-    await Promise.all(systems.map((s, i) => this.base(s, i === 0 ? monitor : undefined)));
+    try {
+      await Promise.all(systems.map((s, i) => this.base(s, i === 0 ? monitor : undefined)));
+    } catch (e) {
+      // One session failing must not leave its sibling (already created, or still being) holding memory.
+      this.dispose();
+      throw e;
+    }
   }
 
   private base(system: string, monitor?: (m: EventTarget) => void): Promise<Session> {

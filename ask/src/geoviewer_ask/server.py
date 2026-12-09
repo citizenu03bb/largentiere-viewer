@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .engine import AskEngine
 from .favourability import Favourability
-from .llm import OllamaLLM
+from .llm import ModelError, OllamaLLM
 from .mapdata import MapData
 
 log = logging.getLogger("geoviewer_ask")
@@ -19,7 +19,7 @@ log = logging.getLogger("geoviewer_ask")
 
 class Point(BaseModel):
     lon: float = Field(ge=-180, le=180)
-    lat: float = Field(ge=-90, le=90)
+    lat: float = Field(ge=-85.05, le=85.05)  # the Web Mercator map's limits: the poles have no y
 
 
 class Question(BaseModel):
@@ -41,6 +41,9 @@ def create_app(engine: AskEngine) -> FastAPI:
         except httpx.HTTPError as exc:
             log.exception("model call failed")
             raise HTTPException(503, f"The local model did not answer: {exc}") from exc
+        except ModelError as exc:
+            log.exception("model reply unusable")
+            raise HTTPException(502, f"The local model's reply could not be used: {exc}") from exc
 
     return app
 
