@@ -3,7 +3,7 @@ import { askInBrowser, type LocalModel, type SelectedCell } from './ask/browserA
 import { BrowserModel, checkSupport, type Support } from './ask/browserModel';
 import { ChromeModel, chromeModelStatus, type ChromeStatus } from './ask/chromeModel';
 import { ANSWER_SYSTEM, PLAN_SYSTEM } from './ask/engine';
-import { MODEL_BYTES, modelCached, removeModel } from './ask/opfs';
+import { CHROME_TERMS_URL, MODEL_BYTES, MODEL_TERMS_URL, modelCached, removeModel } from './ask/opfs';
 import { BOREHOLE_STYLE, SITE_STYLE, type Borehole, type LegendEntry, type SiteFeature } from './data';
 import type { GeologyIndex } from './geometry';
 
@@ -211,7 +211,24 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
                 : backend.cached
                   ? 'The model is already stored in this browser.'
                   : `The first use downloads ${GB(MODEL_BYTES)} GB, kept in this browser for next time.`}{' '}
-              It needs about 3 GB of free GPU memory.
+              It needs about 3 GB of free GPU memory.{' '}
+              {isChrome ? (
+                <>
+                  Gemini Nano is Google's, under its{' '}
+                  <a href={CHROME_TERMS_URL} target="_blank" rel="noreferrer">
+                    generative AI use policy
+                  </a>
+                  .
+                </>
+              ) : (
+                <>
+                  Gemma 4 is Google's,{' '}
+                  <a href={MODEL_TERMS_URL} target="_blank" rel="noreferrer">
+                    under Apache-2.0
+                  </a>
+                  , downloaded from Hugging Face.
+                </>
+              )}
             </p>
             <div className="buttons">
               {isChrome ? (

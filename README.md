@@ -225,15 +225,21 @@ cd pipeline && uv run prospectivity   # writes data/derived/ and the layer into 
 
 ## Data and licences
 
+The code and documentation are under the [MIT licence](LICENSE). The data and
+models below keep their own terms.
+
 | Data | Source | Terms |
 |---|---|---|
 | Geology, faults, veins, mineral sites | BRGM, BD Charm-50, Ardèche (department 07; the favourability layer also uses Gard, 030), via InfoTerre; shapefiles dated 2019-10-22 | Open data. BRGM's INSPIRE metadata (record of 2025-12-03): "no conditions apply to access and use". InfoTerre's terms of use place its data under Licence Ouverte 2.0: credit BRGM and the date of last update. |
 | Boreholes | BRGM, Banque du sous-sol (BSS), WFS `geoservices.brgm.fr/geologie` | Same INSPIRE statement: no conditions on access or use; reused under Licence Ouverte 2.0 with the same credit. BRGM notes the records may be incomplete or inaccurate. |
 | Basemap and hillshade | © IGN, Géoplateforme (Plan IGN v2, open WMTS) | Licence Ouverte Etalab 2.0 |
 | Terrain | Terrarium elevation tiles, AWS Open Data (Tilezen) | For Europe: produced using Copernicus data and information funded by the European Union, EU-DEM layers. |
+| Language model, in the browser (optional) | Gemma 4 E2B (Google), ONNX export by onnx-community on Hugging Face, pinned to one commit | [Apache-2.0](https://ai.google.dev/gemma/docs/gemma_4_license). The visitor's browser downloads it from Hugging Face; this project does not redistribute it. |
+| Language model, in Chrome (optional) | Gemini Nano, built into Chrome | Google's terms and [Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy). Chrome downloads it, not this project. |
 
-The derived files in `web/public/data/` are built locally and are not
-committed. The app credits BRGM with the version date of the map and the date
+The derived files in `web/public/data/` (and `data/derived/`) are built
+locally and are not committed; they keep the BRGM terms and attribution, and
+`favourability.json` and `prospectivity.json` carry their source and licence. The app credits BRGM with the version date of the map and the date
 the boreholes were retrieved. The PDF in BRGM's download (*Descriptif des cartes
 géologiques*, © BRGM 2004) is not redistributed.
 

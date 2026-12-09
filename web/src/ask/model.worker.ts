@@ -4,7 +4,7 @@
 // row by row from the cached file in OPFS: on the GPU they left a 6 GB card about 400 MB free,
 // and long prompts ran out of memory (docs/spike-browser-llm.md).
 import { AutoConfig, AutoTokenizer, GemmaForCausalLM, Tensor, TextStreamer, env } from '@huggingface/transformers';
-import { EMBED_URL, MODEL_ID, opfsCache, opfsName } from './opfs';
+import { EMBED_URL, EXPECTED, MODEL_ID, MODEL_REVISION, opfsCache, opfsName, removeStale } from './opfs';
 
 export type WorkerIn = { type: 'load' } | { type: 'generate'; id: number; system: string; user: string; maxNew: number };
 export type WorkerOut =
@@ -17,7 +17,8 @@ export type WorkerOut =
 const post = (m: WorkerOut) => postMessage(m);
 
 // embed_tokens is two lookups: each token id picks a row, (q - zero_point) * scale per block
-// of 32, times a constant. Offsets are those of embed_tokens_q4.onnx_data.
+// of 32, times a constant. Offsets are those of embed_tokens_q4.onnx_data at MODEL_REVISION,
+// whose size and SHA-256 opfs.ts checks (the last table ends exactly at its 1,762,656,256 bytes).
 const TABLES = {
   inputs_embeds: { dim: 1536, q: 0, s: 201326592, z: 251658240, mul: 39.25 },
   per_layer_inputs: { dim: 35 * 256, q: 257949696, s: 1432354816, z: 1725956096, mul: 16 },
@@ -74,6 +75,8 @@ async function load() {
   env.useBrowserCache = false;
   env.useCustomCache = true;
   env.customCache = opfsCache;
+  await removeStale().catch(() => undefined); // files from an earlier pinned (or unpinned) revision
+  const revision = MODEL_REVISION;
   const files = new Map<string, number>();
   const report = () => post({ type: 'progress', loaded: [...files.values()].reduce((a, b) => a + b, 0) });
   const progress = (p: { status: string; file?: string; loaded?: number }) => {
@@ -82,7 +85,7 @@ async function load() {
       report();
     }
   };
-  tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, { progress_callback: progress });
+  tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, { revision, progress_callback: progress });
   if (!(await opfsCache.match(EMBED_URL))) {
     const res = await fetch(EMBED_URL);
     if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
@@ -92,14 +95,15 @@ async function load() {
     });
   }
   embedFile = await (await (await navigator.storage.getDirectory()).getFileHandle(opfsName(EMBED_URL))).getFile();
+  if (embedFile.size !== EXPECTED[EMBED_URL].size) throw new Error('The cached embedding file has the wrong size: remove the model and load it again');
   files.set('embed', embedFile.size);
   // Gemma 4's config names Gemma4ForConditionalGeneration, which makes any *ForCausalLM class
   // load embed_tokens onto the GPU too (and a released session keeps its memory): relabel it
   // as a plain decoder-only model reading decoder_model_merged.
-  const config: any = await AutoConfig.from_pretrained(MODEL_ID);
+  const config: any = await AutoConfig.from_pretrained(MODEL_ID, { revision });
   config.architectures = ['GemmaForCausalLM'];
   model = await GemmaForCausalLM.from_pretrained(MODEL_ID, {
-    config, model_file_name: 'decoder_model_merged', dtype: 'q4', device: 'webgpu', progress_callback: progress,
+    config, revision, model_file_name: 'decoder_model_merged', dtype: 'q4', device: 'webgpu', progress_callback: progress,
   } as any);
   const forward = model.forward.bind(model);
   model.forward = async (p: any) => (p.inputs_embeds ? forward(p) : forward({ ...p, ...(await embed(p.input_ids)) }));

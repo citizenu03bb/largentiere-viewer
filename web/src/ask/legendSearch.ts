@@ -20,10 +20,16 @@ const GLOSSARY: Record<string, string[]> = {
   alluvium: ['alluvion'], alluvial: ['alluvion'], alluvions: ['alluvion'], scree: ['eboulis'], coal: ['charbon', 'houille'],
   quartzite: ['quartzite'], quartz: ['quartz'], vein: ['filon'], veins: ['filon'], gypsum: ['gypse'],
   triassic: ['trias'], jurassic: ['jurassique', 'lias'], cretaceous: ['cretace'], carboniferous: ['stephanien', 'houiller'],
-  stephanian: ['stephanien'], keuper: ['keuper'], muschelkalk: ['muschelkalk'], liassic: ['lias'], quaternary: ['quaternaire'],
+  stephanian: ['stephanien'], keuper: ['keuper'], liassic: ['lias'], quaternary: ['quaternaire'],
   oldest: ['precambrien', 'cambrien', 'socle', 'gneiss'], basement: ['socle', 'gneiss', 'micaschiste'], sediment: ['sedimentaire'],
   sedimentary: ['sedimentaire'], metamorphic: ['metamorphique', 'gneiss', 'micaschiste'], lead: ['plomb'], zinc: ['zinc'],
   ore: ['mineralise', 'mineralisation'], mineralisation: ['mineralise'], mineralization: ['mineralise'], mineralised: ['mineralise'],
+  // No legend text names an ore mineral: send them to the mineralised veins, as "ore" does.
+  galena: ['mineralise', 'filon'], galene: ['mineralise', 'filon'], sphalerite: ['mineralise', 'filon'], blende: ['mineralise', 'filon'],
+  baryte: ['mineralise', 'filon'], barite: ['mineralise', 'filon'], barytine: ['mineralise', 'filon'], fluorite: ['mineralise', 'filon'],
+  fluorine: ['mineralise', 'filon'],
+  // The legend says "Trias moyen", not Muschelkalk.
+  muschelkalk: ['muschelkalk', 'trias', 'moyen'],
 };
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/œ/g, 'oe');

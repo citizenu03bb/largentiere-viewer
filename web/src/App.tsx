@@ -683,7 +683,7 @@ export default function App() {
           Data © BRGM: {meta ? <a href={meta.source_url} title={meta.source}>BD Charm-50</a> : 'BD Charm-50'}
           {meta?.source_updated && <> (version of {meta.source_updated})</>}, Ardèche, and Gard for the favourability layer; boreholes
           Banque du sous-sol{meta?.boreholes_retrieved && <> (retrieved {meta.boreholes_retrieved})</>}; Licence Ouverte 2.0. Basemap and
-          hillshade © IGN; terrain Terrarium tiles (AWS Open Data), produced using Copernicus data and information funded by the European
+          hillshade © IGN, Licence Ouverte Etalab 2.0; terrain Terrarium tiles (AWS Open Data), produced using Copernicus data and information funded by the European
           Union, EU-DEM layers.
           {meta && <> Built {meta.built}.</>}
         </footer>
