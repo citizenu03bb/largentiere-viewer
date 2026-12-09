@@ -68,7 +68,10 @@ PURPOSE_WORDS = re.compile(
 MAP_WORDS = re.compile(
     r"borehole|sondage|forage|\bwells?\b|\bpuits\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\bmines?\b|"
     r"\bgold\b|[ld]['’]or\b|lead|plomb|zinc|silver|\bargent\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|"
-    r"trias|jurass|granite|gneiss|geolog|géolog",
+    r"trias|jurass|granite|gneiss|geolog|géolog|"
+    # rock names, so that "where can one find flint?" is never refused as off-topic
+    r"silex|flint|chert|calcaire|limestone|\bgr[eè]s\b|sandstone|marne|\bmarls?\b|argile|\bclays?\b|"
+    r"basalt|schist|dolomi|conglom|houill|\bcoal\b|charbon|gyps|quartz|alluvi|volcan|fossil|s[eé]diment|crétac|cretac",
     re.I,
 )
 SUBSTANCE_WORDS = re.compile(

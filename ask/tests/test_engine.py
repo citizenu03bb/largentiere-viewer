@@ -293,7 +293,15 @@ def test_question_rules(question, area, kinds, purposes):
 
 @pytest.mark.parametrize(
     "question, about",
-    [("Are there any gold occurrences in Ardèche?", True), ("Y a-t-il de l'or en Ardèche ?", True), ("What is the capital of France?", False), ("Is Paris or Lyon bigger?", False)],
+    [
+        ("Are there any gold occurrences in Ardèche?", True),
+        ("Y a-t-il de l'or en Ardèche ?", True),
+        ("Où peux-t'on trouver des silex?", True),
+        ("Where is the sandstone?", True),
+        ("What is the capital of France?", False),
+        ("Is Paris or Lyon bigger?", False),
+        ("How is progress going?", False),
+    ],
 )
 def test_map_words_keep_the_question_on_the_map(question, about):
     assert apply_question_rules(Plan(about_map=False), question).about_map is about

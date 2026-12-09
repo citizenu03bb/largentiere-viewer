@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { askInBrowser, type LocalModel, type SelectedCell } from './ask/browserAsk';
 import { BrowserModel, checkSupport, type Support } from './ask/browserModel';
 import { ChromeModel, chromeModelStatus, type ChromeStatus } from './ask/chromeModel';
@@ -295,7 +295,8 @@ export default function Ask({ legend, boreholes, sites, result, onResult, onPick
     }
   };
 
-  const submit = (e: FormEvent) => {
+  // From the form's submit and from Enter in the text box.
+  const submit = (e: SyntheticEvent) => {
     e.preventDefault();
     void ask(question);
   };

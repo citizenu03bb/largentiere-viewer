@@ -225,7 +225,7 @@
    "ignore_case": true
   },
   "MAP_WORDS": {
-   "source": "borehole|sondage|forage|\\bwells?\\b|\\bpuits\\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\\bmines?\\b|\\bgold\\b|[ld]['’]or\\b|lead|plomb|zinc|silver|\\bargent\\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\\biron\\b|\\bfer\\b|trias|jurass|granite|gneiss|geolog|géolog",
+   "source": "borehole|sondage|forage|\\bwells?\\b|\\bpuits\\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\\bmines?\\b|\\bgold\\b|[ld]['’]or\\b|lead|plomb|zinc|silver|\\bargent\\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\\biron\\b|\\bfer\\b|trias|jurass|granite|gneiss|geolog|géolog|silex|flint|chert|calcaire|limestone|\\bgr[eè]s\\b|sandstone|marne|\\bmarls?\\b|argile|\\bclays?\\b|basalt|schist|dolomi|conglom|houill|\\bcoal\\b|charbon|gyps|quartz|alluvi|volcan|fossil|s[eé]diment|crétac|cretac",
    "ignore_case": true
   },
   "SUBSTANCE_WORDS": {

@@ -23,6 +23,7 @@ import {
 } from './data';
 import Ask, { type AskResult, type AskTarget } from './Ask';
 import { FAVOURABILITY_URL, cellAt, loadEvidence, type Cell, type Evidence, type FavourabilityMeta } from './favourability';
+import { ASK_INDEX_URL, type AskIndex } from './ask/data';
 
 const LARGENTIERE: MapViewState = { longitude: 4.2939, latitude: 44.542, zoom: 12, pitch: 0, bearing: 0 };
 const ARDECHE: MapViewState = { longitude: 4.37, latitude: 44.8, zoom: 8.6, pitch: 0, bearing: 0 };
@@ -34,11 +35,20 @@ const LABEL_MIN_ZOOM = 11;
 const ign = (layer: string, style = 'normal') =>
   `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=${style}&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
 const PLAN_IGN = ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2');
+// IGN serves France only from zoom 13 (404 over the sea, Spain or Italy): request basemap tiles
+// only around Ardèche (the department plus about 60 km, all in France).
+const BASEMAP_BOUNDS: [number, number, number, number] = [3.1, 43.6, 5.65, 46.1];
 const BASEMAP: StyleSpecification = {
   version: 8,
   sources: {
-    plan: { type: 'raster', tiles: [PLAN_IGN], tileSize: 256, maxzoom: 19, attribution: '© IGN' },
-    relief: { type: 'raster', tiles: [ign('ELEVATION.ELEVATIONGRIDCOVERAGE.SHADOW', 'estompage_grayscale')], tileSize: 256, maxzoom: 15 },
+    plan: { type: 'raster', tiles: [PLAN_IGN], tileSize: 256, maxzoom: 19, bounds: BASEMAP_BOUNDS, attribution: '© IGN' },
+    relief: {
+      type: 'raster',
+      tiles: [ign('ELEVATION.ELEVATIONGRIDCOVERAGE.SHADOW', 'estompage_grayscale')],
+      tileSize: 256,
+      maxzoom: 15,
+      bounds: BASEMAP_BOUNDS,
+    },
   },
   layers: [
     { id: 'plan', type: 'raster', source: 'plan', paint: { 'raster-saturation': -0.6 } },
@@ -66,6 +76,29 @@ const DIMMED = 45;
 const RING: [number, number, number, number] = [255, 214, 0, 255];
 const PANEL_WIDTH = 360;
 const dim = (c: readonly number[], on: boolean): [number, number, number, number] => [c[0], c[1], c[2], on ? (c[3] ?? 255) : DIMMED];
+type Bbox = [number, number, number, number];
+
+/** Bounding box of each formation's polygons, by legend code. */
+function boundsByFormation(features: GeologyFeature[]): Map<number, Bbox> {
+  const out = new Map<number, Bbox>();
+  const visit = (coords: unknown, b: Bbox): void => {
+    if (typeof (coords as number[])[0] === 'number') {
+      const [x, y] = coords as number[];
+      b[0] = Math.min(b[0], x);
+      b[1] = Math.min(b[1], y);
+      b[2] = Math.max(b[2], x);
+      b[3] = Math.max(b[3], y);
+    } else for (const c of coords as unknown[]) visit(c, b);
+  };
+  for (const f of features) {
+    if (f.geometry.type !== 'Polygon' && f.geometry.type !== 'MultiPolygon') continue;
+    const code = f.properties.legend_code;
+    const b = out.get(code) ?? [Infinity, Infinity, -Infinity, -Infinity];
+    visit(f.geometry.coordinates, b);
+    out.set(code, b);
+  }
+  return out;
+}
 const tilt = (mode: Mode) =>
   mode === '3d' ? { pitch: PITCH_3D, bearing: BEARING_3D, maxPitch: 85 } : { pitch: 0, bearing: 0, maxPitch: 60 };
 type Visible = { geology: boolean; favourability: boolean; faults: boolean; veins: boolean; sites: boolean; boreholes: boolean };
@@ -87,6 +120,10 @@ export default function App() {
   const [boreholes, setBoreholes] = useState<Borehole[]>([]);
   const [sites, setSites] = useState<SiteFeature[]>([]);
   const [answer, setAnswer] = useState<AskResult | null>(null);
+  // Where each formation is, so a formation chip can frame it: over all of Ardèche (from the
+  // geology), and inside the district (ask_index.json, from the pipeline).
+  const [formationBounds, setFormationBounds] = useState<Map<number, Bbox>>(new Map());
+  const [districtBounds, setDistrictBounds] = useState<Map<number, Bbox>>(new Map());
   const [visible, setVisible] = useState<Visible>({
     geology: true,
     favourability: false,
@@ -115,6 +152,10 @@ export default function App() {
     fetch(DATA_URL.sites)
       .then((r) => r.json() as Promise<{ features: SiteFeature[] }>)
       .then((fc) => setSites(fc.features));
+    fetch(ASK_INDEX_URL)
+      .then((r) => (r.ok ? (r.json() as Promise<AskIndex>) : null))
+      .then((index) => index && setDistrictBounds(new Map(Object.entries(index.district_bounds).map(([k, v]) => [Number(k), v]))))
+      .catch(() => undefined);
     // Optional layer: present only when the pipeline's prospectivity step has run.
     fetch(FAVOURABILITY_URL.meta)
       .then((r) => (r.ok ? (r.json() as Promise<FavourabilityMeta>) : null))
@@ -203,7 +244,10 @@ export default function App() {
         pickable: true,
         autoHighlight: !is3d,
         highlightColor: [255, 255, 255, 90],
-        onDataLoad: () => setLoading(false),
+        onDataLoad: (fc) => {
+          setLoading(false);
+          setFormationBounds(boundsByFormation((fc as { features: GeologyFeature[] }).features));
+        },
         updateTriggers: { getFillColor: [legend, lit] },
         ...drape,
       }),
@@ -359,10 +403,7 @@ export default function App() {
       transitionInterpolator: new FlyToInterpolator(),
     });
 
-  const showAnswer = (result: AskResult | null) => {
-    setAnswer(result);
-    if (!result?.bbox) return;
-    const [minLon, minLat, maxLon, maxLat] = result.bbox;
+  const fitBox = ([minLon, minLat, maxLon, maxLat]: Bbox) => {
     const pad = 0.01; // degrees, so a single point still gets a frame
     const fit = new WebMercatorViewport({ width: window.innerWidth, height: window.innerHeight }).fitBounds(
       [
@@ -372,6 +413,11 @@ export default function App() {
       { padding: { left: PANEL_WIDTH + 30, right: 40, top: 40, bottom: 40 } },
     );
     flyTo({ longitude: fit.longitude, latitude: fit.latitude, zoom: Math.min(fit.zoom, 14) });
+  };
+
+  const showAnswer = (result: AskResult | null) => {
+    setAnswer(result);
+    if (result?.bbox) fitBox(result.bbox);
   };
 
   const pick = (target: AskTarget) => {
@@ -386,6 +432,9 @@ export default function App() {
     if (target.type === 'formation') {
       const entry = legend.get(target.code);
       if (entry) setSelection({ type: 'formation', entry });
+      // Frame it where the answer looked: the district when the formation is mapped there.
+      const box = (answer?.filters.area === 'district' && districtBounds.get(target.code)) || formationBounds.get(target.code);
+      if (box) fitBox(box);
     } else if (target.type === 'borehole') {
       setSelection({ type: 'borehole', hole: target.hole });
       flyTo({ ...viewState, longitude: target.hole.lon, latitude: target.hole.lat, zoom: Math.max(viewState.zoom, 13) });
