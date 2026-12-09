@@ -297,3 +297,12 @@ def test_question_rules(question, area, kinds, purposes):
 )
 def test_map_words_keep_the_question_on_the_map(question, about):
     assert apply_question_rules(Plan(about_map=False), question).about_map is about
+
+
+def test_substance_filters_need_a_named_substance():
+    plan = Plan(boreholes={"include": True, "purposes": [], "substances": ["Pb", "Zn"], "min_depth": 500.0})
+    assert apply_question_rules(plan, "Which boreholes are deeper than 500 m, and why were they drilled?").boreholes["substances"] == []
+    plan = Plan(boreholes={"include": True, "purposes": [], "substances": ["Pb"]})
+    assert apply_question_rules(plan, "Les forages de plus de 500 m au nord, before 1990?").boreholes["substances"] == []
+    plan = Plan(sites={"include": True, "kinds": [], "substances": ["Pb"]})
+    assert apply_question_rules(plan, "Montre-moi les filons de plomb").sites["substances"] == ["Pb"]

@@ -71,6 +71,11 @@ MAP_WORDS = re.compile(
     r"trias|jurass|granite|gneiss|geolog|géolog",
     re.I,
 )
+SUBSTANCE_WORDS = re.compile(
+    r"\bgold\b|[ld]['’]or\b|lead|plomb|\bpb\b|zinc|\bzn\b|silver|\bargent\b|bari?te|barytine|fluori|"
+    r"copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|quartz|\bores?\b|minerai|minérali|minerali|metal|métal",
+    re.I,
+)
 FENCED_JSON = re.compile(r"\{.*\}", re.S)
 
 _list = lambda values: {"type": "array", "items": {"type": "string", "enum": values}}  # noqa: E731
@@ -453,6 +458,10 @@ def apply_question_rules(plan: Plan, question: str) -> Plan:
         plan.area = "ardeche"
     if not KIND_WORDS.search(question) and plan.sites.get("kinds"):
         plan.sites = {**plan.sites, "kinds": []}
+    if not SUBSTANCE_WORDS.search(question):
+        for f in ("boreholes", "sites"):
+            if getattr(plan, f).get("substances"):
+                setattr(plan, f, {**getattr(plan, f), "substances": []})
     if not PURPOSE_WORDS.search(question) and plan.boreholes.get("purposes"):
         plan.boreholes = {**plan.boreholes, "purposes": []}
     return plan
