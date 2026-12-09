@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Spike: Gemma 4 E2B in the browser</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; margin: 1.5rem; max-width: 70rem; }
+      button { margin-right: 0.5rem; }
+      pre { white-space: pre-wrap; background: #f5f5f5; padding: 0.75rem; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>Spike: Gemma 4 E2B in the browser</h1>
+    <p id="env">Checking WebGPU…</p>
+    <p>
+      <label>Embeddings on <select id="embed-device"><option value="wasm">CPU (wasm)</option><option value="webgpu">GPU (webgpu)</option></select></label>
+      <button id="load">Load model</button>
+      <button id="plans" disabled>Run 10 plans</button>
+      <button id="answers" disabled>Run 10 answers</button>
+    </p>
+    <p id="status"></p>
+    <pre id="log"></pre>
+    <script type="module" src="/src/spike/llm.ts"></script>
+  </body>
+</html>
