@@ -30,6 +30,9 @@ terrain.
 - **3D view**: the map draped on the relief, with adjustable vertical
   exaggeration and a surface you can make see-through to show the
   boreholes beneath it. `?view=3d` opens it directly.
+- **Locate me** (opt-in): a dot for your position, the formation under it,
+  and others within the fix's accuracy. The browser asks for permission
+  only when you press the button; the position is not stored or sent.
 - **Ask the map** (optional, local): questions in English or French,
   answered from the map's own data by a local model, with the cited
   formations, boreholes and sites highlighted on the map.
