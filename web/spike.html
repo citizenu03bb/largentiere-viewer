@@ -13,7 +13,7 @@
     <h1>Spike: Gemma 4 E2B in the browser</h1>
     <p id="env">Checking WebGPU…</p>
     <p>
-      <label>Embeddings on <select id="embed-device"><option value="wasm">CPU (wasm)</option><option value="webgpu">GPU (webgpu)</option></select></label>
+      <label>Embeddings on <select id="embed-device"><option value="js" selected>JS from OPFS</option><option value="webgpu">GPU (webgpu)</option><option value="wasm">CPU (wasm, fails)</option></select></label>
       <button id="load">Load model</button>
       <button id="plans" disabled>Run 10 plans</button>
       <button id="answers" disabled>Run 10 answers</button>

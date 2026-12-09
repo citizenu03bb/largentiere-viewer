@@ -4,7 +4,10 @@ Question: can the live map offer "Ask the map" as an opt-in, with the model
 running in the visitor's browser (WebGPU), no server and no API key?
 
 Date: 2026-12-09. Branch `spike/browser-llm`. Page: `web/spike.html`
-(`npm run dev`, then `/spike.html`; `?from=N` starts at question N).
+(`npm run dev`, then `/spike.html`). URL options run it without clicks:
+`?embed=js&auto=both&repeat=2` (embeddings `js`, `webgpu` or `wasm`;
+`auto` = `plans`, `answers` or `both`; `from=N` starts at question N;
+`cache=` sets ONNX Runtime's WebGPU buffer cache mode).
 
 ## Setup
 
@@ -25,12 +28,13 @@ Date: 2026-12-09. Branch `spike/browser-llm`. Page: `web/spike.html`
 |---|---|
 | Download | 3.65 GB (decoder 1.86 GB, per-layer embeddings 1.76 GB, tokenizer 19 MB) in 366–369 s here, about 10 MB/s |
 | Browser Cache API | **Fails** for the two ~1.8 GB files (`Cache.put`: "Unexpected internal error"): every visit downloads 3.65 GB again |
-| OPFS cache (custom cache in the page) | Works: 3.67 GB stored; later loads take **8–9 s** |
-| Embeddings on CPU (wasm) | Fails: `GatherBlockQuantized` has no wasm kernel. Both parts must go on the GPU |
-| GPU memory | 3.9 GB for the browser with the model loaded (4.7 of 6 GB used on the card) |
+| OPFS cache (custom cache in the page) | Works: 3.67 GB stored; later loads take **8–9 s** (6 s with JS embeddings) |
+| Embeddings on CPU (wasm) | Fails: `GatherBlockQuantized` has no wasm kernel |
+| Embeddings in JS from OPFS (2026-12-09, see below) | Exact (max difference 2e-6 against the GPU session); 33 ms for 23 new tokens, rows cached after |
+| GPU memory | Embeddings on GPU: about 4.7 GB for the page at peak, 5.7 of 6.1 GB on the card. **Embeddings in JS: about 3 GB, 4.0–4.2 GB on the card** |
 | RAM | about 5.8 GB for the page's process while loading |
 | Prompt reading | 543–1,328 tokens; first token after 1.7–5.2 s |
-| Generation | 17–19 tokens/s |
+| Generation | 17–19 tokens/s (18–21 with JS embeddings) |
 | Time per step | plan 8–14 s, answer 5–17 s: **about 15–30 s per question** (Ollama E2B on the same GPU: 3–4 s) |
 
 ## Quality
@@ -53,33 +57,59 @@ valid tags, in the question's language. Slips:
 
 Comparable to Ollama E2B's answers, slightly thinner.
 
-## Stability: the blocker on a 6 GB card
+## Stability on a 6 GB card, and the fix
 
-- **Memory builds up across questions.** Four long answers in a row run,
-  the fifth fails with `VK_ERROR_OUT_OF_DEVICE_MEMORY`. Each answer that
-  failed in a sequence runs fine after a reload (question 5: 1,166 tokens;
-  question 10: 1,328 tokens). After an out-of-memory error the WebGPU
-  device is lost and the page must be reloaded (8–9 s from OPFS).
-- **The 3D map competes for the same memory.** With the live map open in
-  another tab, the very first answer ran out of memory.
+**First runs (2026-12-08).** Four long answers in a row ran, the fifth
+failed with `VK_ERROR_OUT_OF_DEVICE_MEMORY`; each failed answer ran fine
+after a reload. With the live map open in another tab, the very first
+answer failed. After the error the WebGPU device is lost and the page
+must reload.
 
-Not investigated: whether the build-up is in the page (tensors not
-disposed after `generate`) or in ONNX Runtime's WebGPU buffer cache.
+**Cause (2026-12-09).** Not a slow leak. GPU memory, logged every second
+with `nvidia-smi`: about 1 GB before loading, 5.4–5.5 GB after the first
+prompt, then a slow climb to 5.7 GB as longer prompts need bigger
+buffers. The card has 6.1 GB, so a slightly longer prompt or any other GPU
+user tips it over. ONNX Runtime's buffer cache modes do not help:
+`lazyRelease` frees buffers between runs but peaks at 5.74 GB during
+prompt reading and failed on the first answer.
+
+**Fix: the per-layer embeddings leave the GPU.** `embed_tokens` is two
+4-bit table lookups (`GatherBlockQuantized`, blocks of 32 with a scale
+and a zero point, times a constant). The page now does them in JS,
+reading only the rows it needs from the cached `embed_tokens_q4.onnx_data`
+in OPFS (`embedJs` in `web/src/spike/llm.ts`). That took two findings:
+
+- `session.release()` does not return the session's GPU memory, so the
+  embedding session must never be created. Gemma 4's config names
+  `Gemma4ForConditionalGeneration`, which makes Transformers.js load
+  `embed_tokens` for any `*ForCausalLM` class; the page relabels the
+  config as `GemmaForCausalLM` and loads `decoder_model_merged` as its
+  single session, then wraps `forward` to add `inputs_embeds` and
+  `per_layer_inputs`.
+- The file layout (offsets of the six tensors) comes from the graph's
+  external-data entries and holds for the `q4` file only; `q4f16` would
+  need its own offsets and fp16 scales.
+
+**Result.** 38 runs in a row (10 plans and 9 answers, twice) with the 3D
+map rendering and being moved in a front tab: no error, card peak 5.5 GB
+of 6.1, typically 4.1–4.6 GB. Both passes give the same text, word for
+word, and the 10 plans are identical to the GPU-embedding plans of
+2026-12-08. Plan 7–13 s, answer 4.5–15 s.
 
 ## Verdict
 
-It works: download once, 8–9 s to start, 15–30 s per question, plans as
-good as Ollama E2B's thanks to the code rules. On this 6 GB GPU without
-f16 it is at the limit, and would need, before going public:
+It works, now also on a 6 GB GPU next to the 3D map: download once
+(3.65 GB), 6 s to start, 15–30 s per question, plans as good as Ollama
+E2B's thanks to the code rules. Before going public:
 
-1. the OPFS cache (Cache API cannot hold the weights);
-2. a fix for the memory build-up (dispose outputs, or recreate the
-   session after N questions), tested over 20+ questions;
-3. the 3D view paused or switched to 2D while the model runs;
-4. the opt-in offered only with WebGPU, with a note that 8 GB of GPU
-   memory and f16 support are advised;
+1. done: OPFS cache (the Cache API cannot hold the weights);
+2. done: embeddings in JS, so the model takes about 3 GB of GPU memory;
+3. the opt-in offered only with WebGPU, with the download size, and a
+   timeout plus "reload to retry" if the GPU is lost;
+4. the `q4f16` offsets, for GPUs with f16 (smaller decoder, 1.52 GB);
 5. the engine ported to TypeScript (filters, rules, evidence, citation
    check) and a legend search without `embeddinggemma`, or with it in the
-   browser too (another download).
+   browser too (another download), and the model moved to a worker so
+   the map stays smooth while it runs.
 
-Items 1–4 are about a day; item 5 is the larger part, 1–2 days.
+Item 5 is the larger part, 1–2 days; items 3–4 about half a day.
