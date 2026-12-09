@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildAskData, type AskIndex } from './data';
-import { applyDepthPhrases, applyQuestionRules, buildResult, distancePhrase, finalPlan, firstJsonObject, gather, parsePlan, validateCitations, type AskData, type PickedCell, type Plan } from './engine';
+import { applyDepthPhrases, applyQuestionRules, buildResult, distancePhrase, filterBoreholes, finalPlan, firstJsonObject, gather, parsePlan, validateCitations, type AskData, type Filter, type HoleRecord, type PickedCell, type Plan } from './engine';
 import { topShare } from '../favourability';
 import fixtures from './fixtures.json';
 import { pyFixed, pyFloat, pyRegex } from './py';
@@ -169,6 +169,27 @@ describe('audit regressions', () => {
   ])('reads depth numbers with separators (H4.3): %s', (question, expected) => {
     const p = applyDepthPhrases(plan({ boreholes: { include: true, purposes: [], substances: [], max_depth: 500 } }), question);
     expect(Object.fromEntries(Object.entries(p.boreholes).filter(([k]) => k.endsWith('_depth')))).toEqual(expected);
+  });
+
+  it.each([
+    // [min_depth, max_depth, ids kept] for holes at 900 m and 40 m
+    [500, undefined, ['A']],
+    [undefined, 100, ['B']],
+    [30, 1000, ['A', 'B']], // a band: both limits apply
+    [100, 500, []], // a band holding neither hole
+    [1000, 50, ['B']], // "deeper than 1,000 m or shallower than 50 m": outside the band
+    [500, 100, ['A', 'B']],
+  ])('applies depth limits min=%s max=%s, an inverted pair as "or"', (min, max, ids) => {
+    const hole = (id: string, depth: number) => ({ id, reference: id, lon: 0, lat: 0, depth, nature: 'SONDAGE', purpose: 'metals', substances: [] }) as unknown as HoleRecord;
+    const f: Filter = { include: true, ...(min != null && { min_depth: min }), ...(max != null && { max_depth: max }) };
+    expect(filterBoreholes([hole('B', 40), hole('A', 900)], f).map((h) => h.id)).toEqual(ids);
+  });
+
+  it('finds boreholes for "deeper than X or shallower than Y"', () => {
+    const q = 'Which boreholes are deeper than 1,500 m or shallower than 50 m?';
+    const p = applyDepthPhrases(plan(), q);
+    const hole = (id: string, depth: number) => ({ id, depth, purpose: 'metals', substances: [] }) as unknown as HoleRecord;
+    expect(filterBoreholes([hole('deep', 1600), hole('mid', 800), hole('shallow', 20)], p.boreholes).map((h) => h.id)).toEqual(['deep', 'shallow']);
   });
 
   it('refuses bad plan values field by field (M9.1)', () => {

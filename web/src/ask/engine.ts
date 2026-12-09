@@ -222,6 +222,17 @@ export function finalPlan(raw: string, question: string): Plan {
 
 const list = (f: Filter, key: string) => (Array.isArray(f[key]) ? (f[key] as string[]) : []);
 
+/**
+ * A minimum above the maximum, as in "deeper than 1,500 m or shallower than 50 m", keeps the depths
+ * outside that band: read as "and" it could never match anything.
+ */
+export function depthMatches(depth: number, f: Filter): boolean {
+  const lo = typeof f.min_depth === 'number' ? f.min_depth : null;
+  const hi = typeof f.max_depth === 'number' ? f.max_depth : null;
+  if (lo != null && hi != null && lo > hi) return depth >= lo || depth <= hi;
+  return (lo == null || depth >= lo) && (hi == null || depth <= hi);
+}
+
 export function filterBoreholes(holes: HoleRecord[], f: Filter): HoleRecord[] {
   if (!truthy(f.include)) return [];
   const purposes = list(f, 'purposes');
@@ -230,8 +241,7 @@ export function filterBoreholes(holes: HoleRecord[], f: Filter): HoleRecord[] {
     (h) =>
       (!purposes.length || purposes.includes(h.purpose)) &&
       (!subs.length || subs.some((s) => h.substances.includes(s))) &&
-      !('min_depth' in f && h.depth < (f.min_depth as number)) &&
-      !('max_depth' in f && h.depth > (f.max_depth as number)),
+      depthMatches(h.depth, f),
   );
   return out.sort((a, b) => b.depth - a.depth);
 }

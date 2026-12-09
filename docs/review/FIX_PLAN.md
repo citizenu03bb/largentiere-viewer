@@ -23,8 +23,9 @@ Decisions:
 - **Codex is not used**: its weekly quota is reserved for another project. Mechanical waves go to Sonnet subagents.
 - One PR for several waves is fine when they are verified together (PR #2 holds Waves 1 and 2).
 
-Known limit found while testing Wave 1, not scheduled: "deeper than X **or** shallower than Y" is applied as *and*,
-because depth limits only narrow the results. Fixing it needs an "or" between depth limits in the plan schema.
+Found while testing Wave 1, fixed on `fix/depth-or-range`: "deeper than X **or** shallower than Y" was applied as *and*,
+so it matched no borehole at all (0 of 342 instead of 68). A minimum above the maximum now keeps the depths
+outside that band, in both engines; no plan schema change was needed.
 
 ## Ground rules
 
