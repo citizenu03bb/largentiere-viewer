@@ -51,7 +51,7 @@ class Favourability:
     def top_share(self, score: float) -> float:
         q = self.meta["score_quantiles"]
         below = sum(1 for v in q if v < score)
-        return 1 - below / (len(q) - 1)
+        return max(0.0, 1 - below / (len(q) - 1))  # a score above the top quantile is in the top 0%
 
     def cell_at(self, lon: float, lat: float) -> Cell | None:
         west, south, east, north = self.meta["bounds"]

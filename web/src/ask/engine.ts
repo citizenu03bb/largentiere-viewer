@@ -25,11 +25,15 @@ type PatternName = keyof typeof spec.patterns;
 const re = (name: PatternName, flags = '') => pyRegex(spec.patterns[name].source, spec.patterns[name].ignore_case, flags);
 const MIN_DEPTH = re('MIN_DEPTH');
 const MAX_DEPTH = re('MAX_DEPTH');
+const EN_GROUPED = re('EN_GROUPED');
 const CITATION = re('CITATION', 'g');
 const GROUPED = re('GROUPED', 'g');
+const ANNOTATED = re('ANNOTATED', 'g');
+const BARE = re('BARE', 'g');
 const FAVOURABILITY_WORDS = re('FAVOURABILITY_WORDS');
 const WHOLE_DEPARTMENT = re('WHOLE_DEPARTMENT');
 const DISTRICT_WORDS = re('DISTRICT_WORDS');
+const WHOLE_WORDS = re('WHOLE_WORDS');
 const KIND_WORDS = re('KIND_WORDS');
 const PURPOSE_WORDS = re('PURPOSE_WORDS');
 const MAP_WORDS = re('MAP_WORDS');
@@ -38,7 +42,6 @@ const BOREHOLE_WORDS = re('BOREHOLE_WORDS');
 const SITE_WORDS = re('SITE_WORDS');
 /** The substances a question names, by code: a substance filter keeps exactly these. */
 const SUBSTANCE_NAMES = Object.entries(spec.substance_names).map(([code, source]) => [code, pyRegex(source, true)] as const);
-const FENCED_JSON = /\{[\s\S]*\}/;
 
 export type Filter = Record<string, unknown> & { include: boolean };
 export type Plan = {
@@ -95,51 +98,72 @@ export type AskResult = {
 
 // ---- plan ------------------------------------------------------------------------------
 
-function pyIter(v: unknown): unknown[] {
-  if (!truthy(v)) return [];
-  if (Array.isArray(v)) return v;
-  if (typeof v === 'string') return Array.from(v);
-  throw new TypeError('not iterable');
-}
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+/** A filter from the plan, keeping only known values; anything malformed counts as not given. */
 function cleanFilter(d: unknown, allowed: Record<string, string[]>): Filter {
-  if (d === null || typeof d !== 'object' || Array.isArray(d)) throw new TypeError('filter is not an object');
-  const o = d as Record<string, unknown>;
+  const o = isObject(d) ? d : {};
   const out: Filter = { include: truthy(o.include) };
   for (const [key, values] of Object.entries(allowed)) {
-    const kept = unique(pyIter(o[key]).filter((v): v is string => typeof v === 'string' && values.includes(v)));
+    const given = o[key];
+    const kept = Array.isArray(given) ? unique(given.filter((v): v is string => typeof v === 'string' && values.includes(v))) : [];
     out[key] = kept.length === values.length ? [] : kept; // every value listed means "any"
   }
   for (const key of ['min_depth', 'max_depth']) {
     const v = o[key];
-    if ((typeof v === 'number' || typeof v === 'boolean') && Number(v) >= 0) out[key] = Number(v);
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[key] = v;
   }
   return out;
 }
 
-/** Parse the model's plan; on malformed output fall back to a legend search. */
-export function parsePlan(raw: string, question: string): Plan {
-  try {
-    const m = FENCED_JSON.exec(raw);
-    const d = JSON.parse(m ? m[0] : raw);
-    if (d === null || typeof d !== 'object' || Array.isArray(d)) throw new TypeError('plan is not an object');
-    return {
-      about_map: 'about_map' in d ? truthy(d.about_map) : true,
-      area: d.area === 'ardeche' ? 'ardeche' : 'district',
-      legend_query: truthy(d.legend_query) ? String(d.legend_query) : null,
-      boreholes: cleanFilter(truthy(d.boreholes) ? d.boreholes : {}, { purposes: PURPOSES, substances: SUBSTANCES }),
-      sites: cleanFilter(truthy(d.sites) ? d.sites : {}, { kinds: SITE_KINDS, substances: SUBSTANCES }),
-      favourability: truthy(d.favourability),
-    };
-  } catch {
-    return { about_map: true, area: 'district', legend_query: question, boreholes: { include: false }, sites: { include: false }, favourability: false };
+/** The first JSON object in a reply, which may wrap it in ``` fences or sentences with braces of their own. */
+export function firstJsonObject(raw: string): Record<string, unknown> | null {
+  for (let start = raw.indexOf('{'); start !== -1; start = raw.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < raw.length; i++) {
+      const ch = raw[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+      } else if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try {
+          const d: unknown = JSON.parse(raw.slice(start, i + 1));
+          if (isObject(d)) return d;
+        } catch {
+          // not JSON: try the next opening brace
+        }
+        break;
+      }
+    }
   }
+  return null;
 }
 
-/** Python float() of a depth phrase's number; null where Python would raise. */
+/** Parse the model's plan; on malformed output fall back to a legend search. */
+export function parsePlan(raw: string, question: string): Plan {
+  const d = firstJsonObject(raw);
+  if (!d) return { about_map: true, area: 'district', legend_query: question, boreholes: { include: false }, sites: { include: false }, favourability: false };
+  return {
+    about_map: 'about_map' in d ? truthy(d.about_map) : true,
+    area: d.area === 'ardeche' ? 'ardeche' : 'district',
+    legend_query: typeof d.legend_query === 'string' && d.legend_query ? d.legend_query : null,
+    boreholes: cleanFilter(d.boreholes, { purposes: PURPOSES, substances: SUBSTANCES }),
+    sites: cleanFilter(d.sites, { kinds: SITE_KINDS, substances: SUBSTANCES }),
+    favourability: truthy(d.favourability),
+  };
+}
+
+/** A number matched by the depth patterns, in metres: commas group thousands in 1,500 and mark decimals in 1500,5. */
 function metres(text: string): number | null {
-  const s = text.replace(/\s/gu, '').replace(/,/g, '.');
-  return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
+  const fullEnGrouped = EN_GROUPED.exec(text);
+  const s = fullEnGrouped && fullEnGrouped[0] === text ? text.replace(/,/g, '') : text.replace(/\s/gu, '').replace(/,/g, '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
 }
 
 /** Set depth limits from explicit phrases in the question, overriding the model. */
@@ -168,7 +192,10 @@ const unfiltered = (f: Filter) =>
 export function applyQuestionRules(plan: Plan, question: string): Plan {
   const p = { ...plan };
   if (MAP_WORDS.test(question) || truthy(p.sites.include) || truthy(p.boreholes.include)) p.about_map = true;
-  if (WHOLE_DEPARTMENT.test(question) && !DISTRICT_WORDS.test(question)) p.area = 'ardeche';
+  const department = WHOLE_DEPARTMENT.test(question);
+  const district = DISTRICT_WORDS.test(question);
+  if (department && (!district || WHOLE_WORDS.test(question))) p.area = 'ardeche';
+  else if (district) p.area = 'district';
   if (!KIND_WORDS.test(question) && nonEmpty(p.sites.kinds)) p.sites = { ...p.sites, kinds: [] };
   if (!SUBSTANCE_WORDS.test(question)) {
     if (nonEmpty(p.boreholes.substances)) p.boreholes = { ...p.boreholes, substances: [] };
@@ -264,6 +291,7 @@ function favourabilityLines(data: AskData, plan: Plan, cell: PickedCell | null):
       );
     }
   }
+  const rankedCodes = [...codes];
   if (cell) {
     if (cell.formation != null) codes.push(cell.formation);
     const top = cell.top * 100;
@@ -277,6 +305,9 @@ function favourabilityLines(data: AskData, plan: Plan, cell: PickedCell | null):
         `Nearest mapped fault ${distancePhrase(m.fault_reach_m, cell.faults)} away (${pyFixed(w.faults * cell.faults, 2)} of ${pyFloat(w.faults)}). ` +
         `Formation at the cell: ${cell.formation != null ? `[F-${cell.formation}]` : 'none mapped'}.`,
     );
+    // A formation outside the ranked list still needs its legend text, or the model cannot name it.
+    const e = cell.formation != null && !rankedCodes.includes(cell.formation) ? data.legend.get(cell.formation) : undefined;
+    if (e) lines.push(`[F-${cell.formation}] ${e.notation || ''}: ${pySlice(e.description, 200)}`);
   }
   return [lines, codes];
 }
@@ -291,17 +322,15 @@ export function gather(data: AskData, question: string, plan: Plan, cell: Picked
 
   const hostValues = [...holes, ...sites].map((r) => r.formation).filter((c): c is number => c != null);
   const hosts = mostCommon(hostValues, LIMITS.host_formations).map(([c]) => c);
+  const withFav = plan.favourability && data.fav != null;
   let retrieved: number[] = [];
-  if (plan.legend_query || !(holes.length || sites.length)) {
+  // the ranked formations replace the legend search when the question is only about favourability
+  if (plan.legend_query || !(holes.length || sites.length || withFav)) {
     retrieved = data.search(`${question} ${plan.legend_query ?? ''}`.trim(), LIMITS.retrieved_formations);
   }
   let favLines: string[] = [];
   let favCodes: number[] = [];
-  if (plan.favourability && data.fav) {
-    [favLines, favCodes] = favourabilityLines(data, plan, cell);
-    // the ranked formations replace the legend search when the question is only about favourability
-    if (!plan.legend_query) retrieved = [];
-  }
+  if (withFav) [favLines, favCodes] = favourabilityLines(data, plan, cell);
   let formations = unique([...hosts, ...retrieved]);
 
   const lines: string[] = [];
@@ -366,8 +395,11 @@ export function validateCitations(
 ): [string, Record<string, (number | string)[]>] {
   const cited: Record<string, (number | string)[]> = { F: [], B: [], S: [], M: [], C: [] };
   const digits = (s: string) => /^[0-9]+$/.test(s);
-  const grouped = text.replace(GROUPED, (_m, inner: string) => inner.split(/[,;]/).map((t) => `[${t.trim()}]`).join(' '));
-  let cleaned = grouped.replace(CITATION, (whole, kind: string, ref: string) => {
+  const grouped = text
+    .replace(GROUPED, (_m, inner: string) => inner.split(/[,;]/).map((t) => `[${t.trim()}]`).join(' '))
+    .replace(ANNOTATED, '[$1]')
+    .replace(BARE, '[$1]');
+  const cleaned = grouped.replace(CITATION, (whole, kind: string, ref: string) => {
     const valid =
       (kind === 'F' && digits(ref) && formations.has(Number(ref))) ||
       (kind === 'B' && holes.has(ref)) ||
@@ -378,8 +410,20 @@ export function validateCitations(
     if (!cited[kind].includes(value)) cited[kind].push(value);
     return whole;
   });
-  cleaned = cleaned.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;:])/g, '$1').trim();
-  return [cleaned, cited];
+  return [tidyAfterRemoval(cleaned), cited];
+}
+
+/** Remove what dropping tags leaves behind: double spaces, space before punctuation, "()", ",." and the like. */
+export function tidyAfterRemoval(text: string): string {
+  return text
+    .replace(/\[[FBSMC]-\]/g, '') // an empty tag, as in [B-]
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\([ \t]*\)/g, '')
+    .replace(/[ \t]+([.,;:)])/g, '$1')
+    .replace(/[,;:]+([.!?])/g, '$1')
+    .replace(/([,;:])[,;:]+/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 }
 
 function formationBounds(data: AskData, codes: number[]): [number, number, number, number] | null {
@@ -430,7 +474,8 @@ export async function ask(data: AskData, chat: Chat, model: string, question: st
   const planS = (performance.now() - t0) / 1000;
   if (!plan.about_map) {
     const answer = "This question is not about the map, so I can't answer it from the map data.";
-    return buildResult(data, question, plan, answer, {}, [], [], { plan_s: planS }, model);
+    // a refusal carries no favourability notes
+    return buildResult(data, question, { ...plan, favourability: false }, answer, {}, [], [], { plan_s: planS }, model);
   }
   const picked = data.fav && cell && plan.favourability ? cell : null;
   const ev = gather(data, question, plan, picked);

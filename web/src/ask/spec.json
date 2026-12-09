@@ -189,12 +189,16 @@
  ],
  "patterns": {
   "MIN_DEPTH": {
-   "source": "(?:deeper than|more than|over|above|beyond|at least|plus de|au-delà de|au moins|>=?)\\s*(\\d[\\d\\s.,]*)\\s*(?:m\\b|mètres?|meters?|metres?)",
+   "source": "(?:deeper than|more than|over|above|beyond|at least|plus de|au-delà de|au moins|>=?)\\s*(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d{1,3}(?:\\s\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(?:m\\b|mètres?|meters?|metres?)",
    "ignore_case": true
   },
   "MAX_DEPTH": {
-   "source": "(?:shallower than|less than|under|below|at most|moins de|au plus|<=?)\\s*(\\d[\\d\\s.,]*)\\s*(?:m\\b|mètres?|meters?|metres?)",
+   "source": "(?:shallower than|less than|under|below|at most|moins de|au plus|<=?)\\s*(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d{1,3}(?:\\s\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(?:m\\b|mètres?|meters?|metres?)",
    "ignore_case": true
+  },
+  "EN_GROUPED": {
+   "source": "\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?",
+   "ignore_case": false
   },
   "CITATION": {
    "source": "\\[(F|B|S|M|C)-([A-Za-z0-9_/]+)\\]",
@@ -202,6 +206,14 @@
   },
   "GROUPED": {
    "source": "\\[((?:[FBSMC]-[A-Za-z0-9_/]+)(?:\\s*[,;]\\s*[FBSMC]-[A-Za-z0-9_/]+)+)\\]",
+   "ignore_case": false
+  },
+  "ANNOTATED": {
+   "source": "\\[([FBSMC]-[A-Za-z0-9_/]+)\\s*\\([^()\\[\\]]*\\)\\]",
+   "ignore_case": false
+  },
+  "BARE": {
+   "source": "(?<![\\[\\w-])([FBS]-[A-Za-z0-9_/]*\\d[A-Za-z0-9_/]*|M-model|C-cell)\\b(?![\\]\\w-])",
    "ignore_case": false
   },
   "FAVOURABILITY_WORDS": {
@@ -216,20 +228,24 @@
    "source": "largenti[eè]re|district|around|near|autour|près|pres\\b",
    "ignore_case": true
   },
+  "WHOLE_WORDS": {
+   "source": "\\bwhole\\b|\\bentire\\b|\\ball of\\b|\\bacross\\b|tout le département|toute l['’]ard[eè]che|\\bensemble\\b",
+   "ignore_case": true
+  },
   "KIND_WORDS": {
    "source": "vein|filon|stockwerk|stockwork|stratiform|indice|showing|placer|alluvi|\\bmines?\\b|working|travaux|puits|shaft|gîte|gite",
    "ignore_case": true
   },
   "PURPOSE_WORDS": {
-   "source": "metal|métal|\\bore\\b|minerai|minérali|minerali|lead|zinc|silver|plomb|\\bargent\\b|exploration|water|\\beau|aquifer|hydro|geotherm|géotherm|geotech|géotech|geolog|géolog|survey|scientif|research|recherche",
+   "source": "metal|métal|\\bore\\b|minerai|minérali|minerali|\\bleads?\\b|zinc|silver|plomb|\\bargent\\b|exploration|water|\\beau|aquifer|hydro|geotherm|géotherm|geotech|géotech|geolog|géolog|survey|scientif|research|recherche",
    "ignore_case": true
   },
   "MAP_WORDS": {
-   "source": "borehole|sondage|forage|\\bwells?\\b|\\bpuits\\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\\bmines?\\b|\\bgold\\b|[ld]['’]or\\b|lead|plomb|zinc|silver|\\bargent\\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\\biron\\b|\\bfer\\b|trias|jurass|granite|gneiss|geolog|géolog|silex|flint|chert|calcaire|limestone|\\bgr[eè]s\\b|sandstone|marne|\\bmarls?\\b|argile|\\bclays?\\b|basalt|schist|dolomi|conglom|houill|\\bcoal\\b|charbon|gyps|quartz|alluvi|volcan|fossil|s[eé]diment|crétac|cretac",
+   "source": "borehole|sondage|forage|\\bwells?\\b|\\bpuits\\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\\bmines?\\b|\\bleads?\\b|plomb|\\bpb\\b|gal[eè]n|zinc|\\bzn\\b|blende|sphal[eé]rit|silver|\\bargent|bari?te|baryt|fluori|\\biron\\b|\\bfer\\b|copper|cuivre|\\bgold\\b|[ld]['’]or\\b|ars[eé]n|antimon|antimoine|stibine|stibnite|quartz|trias|jurass|granite|gneiss|geolog|géolog|silex|flint|chert|calcaire|limestone|\\bgr[eè]s\\b|sandstone|marne|\\bmarls?\\b|argile|\\bclays?\\b|basalt|schist|dolomi|conglom|houill|\\bcoal\\b|charbon|gyps|alluvi|volcan|fossil|s[eé]diment|crétac|cretac",
    "ignore_case": true
   },
   "SUBSTANCE_WORDS": {
-   "source": "\\bgold\\b|[ld]['’]or\\b|lead|plomb|\\bpb\\b|zinc|\\bzn\\b|silver|\\bargent\\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\\biron\\b|\\bfer\\b|quartz|\\bores?\\b|minerai|minérali|minerali|metal|métal",
+   "source": "\\bleads?\\b|plomb|\\bpb\\b|gal[eè]n|zinc|\\bzn\\b|blende|sphal[eé]rit|silver|\\bargent|bari?te|baryt|fluori|\\biron\\b|\\bfer\\b|copper|cuivre|\\bgold\\b|[ld]['’]or\\b|ars[eé]n|antimon|antimoine|stibine|stibnite|quartz|\\bores?\\b|minerai|minérali|minerali|metal|métal",
    "ignore_case": true
   },
   "BOREHOLE_WORDS": {
@@ -242,16 +258,16 @@
   }
  },
  "substance_names": {
-  "Pb": "lead|plomb|\\bpb\\b|galen",
-  "Zn": "zinc|\\bzn\\b|blende|sphal",
+  "Pb": "\\bleads?\\b|plomb|\\bpb\\b|gal[eè]n",
+  "Zn": "zinc|\\bzn\\b|blende|sphal[eé]rit",
   "Ag": "silver|\\bargent",
   "Ba": "bari?te|baryt",
   "F": "fluori",
   "Fe": "\\biron\\b|\\bfer\\b",
   "Cu": "copper|cuivre",
   "Au": "\\bgold\\b|[ld]['’]or\\b",
-  "As": "arsen",
-  "Sb": "antimon",
+  "As": "ars[eé]n",
+  "Sb": "antimon|antimoine|stibine|stibnite",
   "Q": "quartz"
  }
 }

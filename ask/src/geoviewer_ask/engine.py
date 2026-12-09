@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 from collections import Counter
@@ -21,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .favourability import Cell, Favourability
-from .llm import LLM
+from .llm import LLM, ModelError
 from .mapdata import DISTRICT, MapData
 
 PURPOSES = ["metals", "water", "geothermal", "geotechnical", "geology", "other"]
@@ -32,10 +33,18 @@ HOST_FORMATIONS = 5
 EXAMPLES = 6
 CACHE_DIR = Path(__file__).resolve().parents[2] / ".cache"
 # Depth phrases are parsed in code: the model sometimes swaps minimum and maximum.
-_NUM = r"(\d[\d\s.,]*)\s*(?:m\b|mètres?|meters?|metres?)"
+# A number is 1,500 or 1,500.5 (English grouping), 1 500 or 1 500,5 (French grouping), or plain 500, 1500.5 or 1500,5.
+_EN_GROUPED = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+_FR_GROUPED = r"\d{1,3}(?:\s\d{3})+(?:,\d+)?"
+_NUM = rf"({_EN_GROUPED}|{_FR_GROUPED}|\d+(?:[.,]\d+)?)\s*(?:m\b|mètres?|meters?|metres?)"
+EN_GROUPED = re.compile(_EN_GROUPED)
 MIN_DEPTH = re.compile(r"(?:deeper than|more than|over|above|beyond|at least|plus de|au-delà de|au moins|>=?)\s*" + _NUM, re.I)
 MAX_DEPTH = re.compile(r"(?:shallower than|less than|under|below|at most|moins de|au plus|<=?)\s*" + _NUM, re.I)
 CITATION = re.compile(r"\[(F|B|S|M|C)-([A-Za-z0-9_/]+)\]")
+# Tags the model writes with a note inside the brackets, as in [F-99 (grès)], or without brackets, as in F-99:
+# rewritten as plain tags before checking, so that they are checked too.
+ANNOTATED = re.compile(r"\[([FBSMC]-[A-Za-z0-9_/]+)\s*\([^()\[\]]*\)\]")
+BARE = re.compile(r"(?<![\[\w-])([FBS]-[A-Za-z0-9_/]*\d[A-Za-z0-9_/]*|M-model|C-cell)\b(?![\]\w-])")
 # The model sometimes groups tags, as in [F-1, F-2]: split them before checking.
 GROUPED = re.compile(r"\[((?:[FBSMC]-[A-Za-z0-9_/]+)(?:\s*[,;]\s*[FBSMC]-[A-Za-z0-9_/]+)+)\]")
 # Shown by the app under every answer that used the favourability layer, whatever the model wrote.
@@ -54,46 +63,49 @@ FAVOURABILITY_WORDS = re.compile(
 # question names a kind or a purpose; a list of every allowed value means "any".
 WHOLE_DEPARTMENT = re.compile(r"ard[eè]che|whole department|tout le département|\bdepartment\b|\bdépartement\b", re.I)
 DISTRICT_WORDS = re.compile(r"largenti[eè]re|district|around|near|autour|près|pres\b", re.I)
+# When a question names both, as in "near Largentière in Ardèche", the district wins unless the
+# question asks for the whole department in so many words.
+WHOLE_WORDS = re.compile(r"\bwhole\b|\bentire\b|\ball of\b|\bacross\b|tout le département|toute l['’]ard[eè]che|\bensemble\b", re.I)
 KIND_WORDS = re.compile(
     r"vein|filon|stockwerk|stockwork|stratiform|indice|showing|placer|alluvi|\bmines?\b|working|travaux|puits|shaft|gîte|gite",
     re.I,
 )
+# The substances a question names, by code, with their ores (galena, blende, ...). A substance filter keeps
+# exactly these when the question names any: Gemini Nano sometimes lists every substance for "lead-zinc".
+# "lead" is a whole word, so that "leading" names nothing.
+_SUBSTANCE_SOURCES = {
+    "Pb": r"\bleads?\b|plomb|\bpb\b|gal[eè]n",
+    "Zn": r"zinc|\bzn\b|blende|sphal[eé]rit",
+    "Ag": r"silver|\bargent",
+    "Ba": r"bari?te|baryt",
+    "F": r"fluori",
+    "Fe": r"\biron\b|\bfer\b",
+    "Cu": r"copper|cuivre",
+    "Au": r"\bgold\b|[ld]['’]or\b",
+    "As": r"ars[eé]n",
+    "Sb": r"antimon|antimoine|stibine|stibnite",
+    "Q": r"quartz",
+}
+SUBSTANCE_NAMES = {code: re.compile(source, re.I) for code, source in _SUBSTANCE_SOURCES.items()}
+_ANY_SUBSTANCE = "|".join(_SUBSTANCE_SOURCES.values())
+# A substance filter is kept only when the question names a substance, or ore and metals in general.
+SUBSTANCE_WORDS = re.compile(_ANY_SUBSTANCE + r"|\bores?\b|minerai|minérali|minerali|metal|métal", re.I)
 PURPOSE_WORDS = re.compile(
-    r"metal|métal|\bore\b|minerai|minérali|minerali|lead|zinc|silver|plomb|\bargent\b|exploration|water|\beau|aquifer|hydro|"
+    r"metal|métal|\bore\b|minerai|minérali|minerali|\bleads?\b|zinc|silver|plomb|\bargent\b|exploration|water|\beau|aquifer|hydro|"
     r"geotherm|géotherm|geotech|géotech|geolog|géolog|survey|scientif|research|recherche",
     re.I,
 )
 # Words that make a question about this map whatever the plan says (both models refused
-# "Are there any gold occurrences in Ardèche?" as off-topic).
+# "Are there any gold occurrences in Ardèche?" as off-topic, and E2B refused "Où se trouve la blende ?").
 MAP_WORDS = re.compile(
     r"borehole|sondage|forage|\bwells?\b|\bpuits\b|rock|roche|formation|fault|faille|mineral|minéral|gisement|\bmines?\b|"
-    r"\bgold\b|[ld]['’]or\b|lead|plomb|zinc|silver|\bargent\b|bari?te|barytine|fluori|copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|"
-    r"trias|jurass|granite|gneiss|geolog|géolog|"
+    + _ANY_SUBSTANCE
+    + r"|trias|jurass|granite|gneiss|geolog|géolog|"
     # rock names, so that "where can one find flint?" is never refused as off-topic
     r"silex|flint|chert|calcaire|limestone|\bgr[eè]s\b|sandstone|marne|\bmarls?\b|argile|\bclays?\b|"
-    r"basalt|schist|dolomi|conglom|houill|\bcoal\b|charbon|gyps|quartz|alluvi|volcan|fossil|s[eé]diment|crétac|cretac",
+    r"basalt|schist|dolomi|conglom|houill|\bcoal\b|charbon|gyps|alluvi|volcan|fossil|s[eé]diment|crétac|cretac",
     re.I,
 )
-SUBSTANCE_WORDS = re.compile(
-    r"\bgold\b|[ld]['’]or\b|lead|plomb|\bpb\b|zinc|\bzn\b|silver|\bargent\b|bari?te|barytine|fluori|"
-    r"copper|cuivre|antimon|arsenic|\biron\b|\bfer\b|quartz|\bores?\b|minerai|minérali|minerali|metal|métal",
-    re.I,
-)
-# The substances a question names, by code. A substance filter keeps exactly these when the
-# question names any: Gemini Nano sometimes lists every substance for "lead-zinc".
-SUBSTANCE_NAMES = {
-    "Pb": re.compile(r"lead|plomb|\bpb\b|galen", re.I),
-    "Zn": re.compile(r"zinc|\bzn\b|blende|sphal", re.I),
-    "Ag": re.compile(r"silver|\bargent", re.I),
-    "Ba": re.compile(r"bari?te|baryt", re.I),
-    "F": re.compile(r"fluori", re.I),
-    "Fe": re.compile(r"\biron\b|\bfer\b", re.I),
-    "Cu": re.compile(r"copper|cuivre", re.I),
-    "Au": re.compile(r"\bgold\b|[ld]['’]or\b", re.I),
-    "As": re.compile(r"arsen", re.I),
-    "Sb": re.compile(r"antimon", re.I),
-    "Q": re.compile(r"quartz", re.I),
-}
 # An unfiltered list of every borehole or site is kept only when the question names them
 # (E2B includes them all for "Why does the selected cell rank where it does?").
 BOREHOLE_WORDS = re.compile(r"borehole|sondage|forage|\bwells?\b|\bpuits\b|drill|for[ée]|\bdeep|profond|depth", re.I)
@@ -102,7 +114,6 @@ SITE_WORDS = re.compile(
     r"\bores?\b|minerai|working|travaux|shaft",
     re.I,
 )
-FENCED_JSON = re.compile(r"\{.*\}", re.S)
 
 _list = lambda values: {"type": "array", "items": {"type": "string", "enum": values}}  # noqa: E731
 _depth = {"type": ["number", "null"]}
@@ -191,31 +202,69 @@ class Plan:
     @classmethod
     def parse(cls, raw: str, question: str) -> Plan:
         """Parse the model's plan; on malformed output fall back to a legend search."""
-        try:
-            # Without constrained decoding, models often wrap the JSON in ``` fences or add a sentence.
-            m = FENCED_JSON.search(raw)
-            d = json.loads(m.group(0) if m else raw)
-            plan = cls(
-                about_map=bool(d.get("about_map", True)),
-                area="ardeche" if d.get("area") == "ardeche" else "district",
-                legend_query=(d.get("legend_query") or None),
-                boreholes=_clean_filter(d.get("boreholes") or {}, {"purposes": PURPOSES, "substances": SUBSTANCES}),
-                sites=_clean_filter(d.get("sites") or {}, {"kinds": SITE_KINDS, "substances": SUBSTANCES}),
-                favourability=bool(d.get("favourability")),
-            )
-        except (ValueError, TypeError, AttributeError):
-            plan = cls(legend_query=question)
-        return plan
+        d = first_json_object(raw)
+        if d is None:
+            return cls(legend_query=question)
+        query = d.get("legend_query")
+        return cls(
+            about_map=bool(d.get("about_map", True)),
+            area="ardeche" if d.get("area") == "ardeche" else "district",
+            legend_query=query if isinstance(query, str) and query else None,
+            boreholes=_clean_filter(d.get("boreholes"), {"purposes": PURPOSES, "substances": SUBSTANCES}),
+            sites=_clean_filter(d.get("sites"), {"kinds": SITE_KINDS, "substances": SUBSTANCES}),
+            favourability=bool(d.get("favourability")),
+        )
 
 
-def _clean_filter(d: dict, allowed: dict[str, list[str]]) -> dict:
+def first_json_object(raw: str) -> dict | None:
+    """The first JSON object in a reply, which may wrap it in ``` fences or sentences with braces of their own."""
+    starts = [i for i, ch in enumerate(raw) if ch == "{"]
+    for start in starts:
+        depth, in_string, escaped = 0, False, False
+        for i in range(start, len(raw)):
+            ch = raw[i]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+            elif ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        # NaN and Infinity are not JSON: refuse them as the browser's JSON.parse does.
+                        d = json.loads(raw[start : i + 1], parse_constant=_refuse_constant)
+                    except ValueError:
+                        break
+                    if isinstance(d, dict):
+                        return d
+                    break
+    return None
+
+
+def _refuse_constant(name: str):
+    raise ValueError(f"not JSON: {name}")
+
+
+def _clean_filter(d: object, allowed: dict[str, list[str]]) -> dict:
+    """A filter from the plan, keeping only known values; anything malformed counts as not given."""
+    if not isinstance(d, dict):
+        d = {}
     out: dict = {"include": bool(d.get("include"))}
     for key, values in allowed.items():
-        kept = list(dict.fromkeys(v for v in d.get(key) or [] if v in values))
+        given = d.get(key)
+        kept = list(dict.fromkeys(v for v in given if v in values)) if isinstance(given, list) else []
         out[key] = [] if len(kept) == len(values) else kept  # every value listed means "any"
     for key in ("min_depth", "max_depth"):
-        if isinstance(d.get(key), (int, float)) and d[key] >= 0:
-            out[key] = float(d[key])
+        v = d.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0:
+            out[key] = float(v)
     return out
 
 
@@ -264,14 +313,22 @@ class LegendIndex:
             vectors = np.array(self._embed_batched(texts), dtype=np.float32)
             cache_dir.mkdir(parents=True, exist_ok=True)
             np.save(cache, vectors)
-        self.vectors = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+        self.vectors = np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 0)
 
     def _embed_batched(self, texts: list[str], size: int = 32) -> list[list[float]]:
         return [v for i in range(0, len(texts), size) for v in self.llm.embed(texts[i : i + size])]
 
     def search(self, query: str, k: int) -> list[tuple[int, float]]:
-        q = np.array(self.llm.embed([f"task: search result | query: {query}"])[0], dtype=np.float32)
-        scores = self.vectors @ (q / np.linalg.norm(q))
+        """The k legend codes closest to `query`; none when the query's embedding is all zeros."""
+        got = self.llm.embed([f"task: search result | query: {query}"])
+        if not got or len(got[0]) != self.vectors.shape[1]:
+            raise ModelError(f"the embedding model returned {len(got)} vectors of the wrong size for one query")
+        q = np.array(got[0], dtype=np.float32)
+        norm = float(np.linalg.norm(q))
+        if not math.isfinite(norm) or norm == 0:
+            return []
+        scores = self.vectors @ (q / norm)
         best = np.argsort(-scores)[:k]
         return [(self.codes[i], float(scores[i])) for i in best]
 
@@ -293,6 +350,7 @@ class AskEngine:
             plan.favourability = plan.about_map = True
         t_plan = time.monotonic() - t0
         if not plan.about_map:
+            plan.favourability = False  # a refusal carries no favourability notes
             return self._result(question, plan, "This question is not about the map, so I can't answer it from the map data.", {}, [], [], {"plan_s": t_plan})
 
         picked = self.fav.cell_at(*cell) if (self.fav and cell and plan.favourability) else None
@@ -338,6 +396,7 @@ class AskEngine:
                     f"[F-{r['legend_code']}] {e['notation'] or ''}: {e['description'][:200]} "
                     f"({r['km2']} km²; mean score {r['mean_score']:.2f}; {r['share_top3']:.0%} in the top 3%, {r['share_top1']:.0%} in the top 1%)"
                 )
+        ranked_codes = list(codes)
         if cell:
             formation = self.data.formation_at(cell.lon, cell.lat)
             if formation is not None:
@@ -353,6 +412,10 @@ class AskEngine:
                 f"Nearest mapped fault {km(m['fault_reach_m'], cell.faults)} away ({w['faults'] * cell.faults:.2f} of {w['faults']}). "
                 f"Formation at the cell: {f'[F-{formation}]' if formation is not None else 'none mapped'}."
             )
+            # A formation outside the ranked list still needs its legend text, or the model cannot name it.
+            if formation is not None and formation not in ranked_codes and formation in self.data.legend:
+                e = self.data.legend[formation]
+                lines.append(f"[F-{formation}] {e['notation'] or ''}: {e['description'][:200]}")
         return lines, codes
 
     def gather(self, question: str, plan: Plan, cell: Cell | None = None) -> tuple[str, list[int], list[dict], list[dict]]:
@@ -364,17 +427,16 @@ class AskEngine:
 
         hosts = Counter(r["formation"] for r in [*holes, *sites] if r.get("formation") is not None)
         host_codes = [code for code, _ in hosts.most_common(HOST_FORMATIONS)]
+        with_fav = bool(plan.favourability and self.fav)
         retrieved: list[int] = []
-        if plan.legend_query or not (holes or sites):
+        # the ranked formations replace the legend search when the question is only about favourability
+        if plan.legend_query or not (holes or sites or with_fav):
             query = f"{question} {plan.legend_query or ''}".strip()
             retrieved = [code for code, _ in self.index.search(query, RETRIEVED_FORMATIONS)]
         fav_lines: list[str] = []
         fav_codes: list[int] = []
-        if plan.favourability and self.fav:
+        if with_fav:
             fav_lines, fav_codes = self.favourability_lines(plan, cell)
-            # the ranked formations replace the legend search when the question is only about favourability
-            if not plan.legend_query:
-                retrieved = []
         formations = list(dict.fromkeys([*host_codes, *retrieved]))
 
         lines = []
@@ -459,6 +521,9 @@ class AskEngine:
 
 
 def _metres(text: str) -> float:
+    """A number matched by _NUM, in metres: commas group thousands in 1,500 and mark decimals in 1500,5."""
+    if EN_GROUPED.fullmatch(text):
+        return float(text.replace(",", ""))
     return float(re.sub(r"\s", "", text).replace(",", "."))
 
 
@@ -483,8 +548,11 @@ def apply_question_rules(plan: Plan, question: str) -> Plan:
     """Fix plan fields that the question's own words settle (see WHOLE_DEPARTMENT and the rest)."""
     if MAP_WORDS.search(question) or plan.sites.get("include") or plan.boreholes.get("include"):
         plan.about_map = True
-    if WHOLE_DEPARTMENT.search(question) and not DISTRICT_WORDS.search(question):
+    department, district = WHOLE_DEPARTMENT.search(question), DISTRICT_WORDS.search(question)
+    if department and (not district or WHOLE_WORDS.search(question)):
         plan.area = "ardeche"
+    elif district:
+        plan.area = "district"
     if not KIND_WORDS.search(question) and plan.sites.get("kinds"):
         plan.sites = {**plan.sites, "kinds": []}
     if not SUBSTANCE_WORDS.search(question):
@@ -556,6 +624,19 @@ def validate_citations(
         return m.group(0)
 
     text = GROUPED.sub(lambda m: " ".join(f"[{t.strip()}]" for t in re.split(r"[,;]", m.group(1))), text)
+    text = ANNOTATED.sub(r"[\1]", text)
+    text = BARE.sub(r"[\1]", text)
     cleaned = CITATION.sub(check, text)
-    cleaned = re.sub(r"[ \t]+([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", cleaned)).strip()
-    return cleaned, cited
+    return tidy_after_removal(cleaned), cited
+
+
+def tidy_after_removal(text: str) -> str:
+    """Remove what dropping tags leaves behind: double spaces, space before punctuation, "()", ",." and the like."""
+    text = re.sub(r"\[[FBSMC]-\]", "", text)  # an empty tag, as in [B-]
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\([ \t]*\)", "", text)
+    text = re.sub(r"[ \t]+([.,;:)])", r"\1", text)
+    text = re.sub(r"[,;:]+([.!?])", r"\1", text)
+    text = re.sub(r"([,;:])[,;:]+", r"\1", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return text.strip()
